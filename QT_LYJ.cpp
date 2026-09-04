@@ -98,6 +98,7 @@ public:
 	OpenGLWindow(bool bPly, int _w = 800, int _h = 600, std::string _title = "OpenGL Window", QWidget* parent = nullptr) : QDialog(parent)
 	{
 		setWindowTitle(QString::fromStdString(_title));
+		setWindowFlags(windowFlags() | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint);
 		resize(_w, _h);
 
 		if (bPly)
@@ -286,6 +287,7 @@ public:
 	OpenGLWindowTs(int _w = 800, int _h = 600, std::string _title = "OpenGL Window Ts", QWidget* parent = nullptr) : QDialog(parent)
 	{
 		setWindowTitle(QString::fromStdString(_title));
+		setWindowFlags(windowFlags() | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint);
 		resize(_w, _h);
 
 		openGLWidgetTs_ = new MyOpenGLWidgetTs(_w, _h, this);
@@ -456,6 +458,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	QApplication app(argc, argv);
 	QWidget window;
 	window.setWindowTitle("QT_LYJ");
+	window.setWindowFlags(window.windowFlags() | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint);
 	QVBoxLayout* layout = new QVBoxLayout(&window);
 
 	QPushButton* button = new QPushButton("open ply");
