@@ -18,8 +18,9 @@ namespace
 namespace fs = std::filesystem;
 
 constexpr const char* kDefaultDataRoot = "C:/Users/DELL/Desktop/code2/codex7/tex";
-constexpr const char* kDefaultPoseRoot =
-    "C:/Users/DELL/Desktop/code2/codex7/tmp/canny_line_mesh_optimized_20260814/cannyLineOptimization_rt";
+constexpr const char* kDefaultPoseRoot = "C:/Users/DELL/Desktop/code2/codex7/tex";
+constexpr const char* kDefaultMeshRoot =
+    "C:/Users/DELL/Desktop/code2/codex7/tex/texture_fusion_result_optimized_poses";
 constexpr float kSceneScale = 1000.0f;
 
 bool readCamera(const fs::path& path, std::vector<double>& parameters)
@@ -50,14 +51,40 @@ size_t findFrameCount(const fs::path& dataRoot, const fs::path& poseRoot)
 
 int testViewTextures(int argc, char* argv[])
 {
-    const fs::path dataRoot = argc > 1 ? fs::path(argv[1]) : fs::path(kDefaultDataRoot);
-    const fs::path poseRoot = argc > 3 ? fs::path(argv[3]) : fs::path(kDefaultPoseRoot);
-    const fs::path meshPath = dataRoot / "1.ply";
+    const bool directObjArgument = argc > 1 &&
+        (fs::path(argv[1]).extension() == ".obj" || fs::path(argv[1]).extension() == ".OBJ");
+    const fs::path dataRoot = !directObjArgument && argc > 1
+        ? fs::path(argv[1]) : fs::path(kDefaultDataRoot);
+    const fs::path poseRoot = !directObjArgument && argc > 3
+        ? fs::path(argv[3]) : fs::path(kDefaultPoseRoot);
+    fs::path meshPath = directObjArgument ? fs::path(argv[1])
+        : (argc > 4 ? fs::path(argv[4]) : fs::path(kDefaultMeshRoot));
+    if (fs::is_directory(meshPath))
+    {
+        const fs::path preferred = meshPath / "ret.obj";
+        if (fs::is_regular_file(preferred))
+            meshPath = preferred;
+        else
+        {
+            for (const fs::directory_entry& entry : fs::directory_iterator(meshPath))
+            {
+                if (entry.is_regular_file() && entry.path().extension() == ".obj")
+                {
+                    meshPath = entry.path();
+                    break;
+                }
+            }
+        }
+    }
     if (!fs::is_regular_file(meshPath))
     {
         std::cerr << "Mesh not found: " << meshPath << std::endl;
         return 1;
     }
+
+    const std::string meshExtension = meshPath.extension().string();
+    if (meshExtension == ".obj" || meshExtension == ".OBJ")
+        return QT_LYJ::testOBJ(meshPath.string());
 
     size_t frameCount = findFrameCount(dataRoot, poseRoot);
     if (argc > 2)

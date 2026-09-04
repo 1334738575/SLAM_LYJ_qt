@@ -1,4 +1,8 @@
 #include <QApplication>
+#include <QDialog>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPixmap>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <OpenGLs/OpenGLWidget.h>
@@ -92,6 +96,45 @@ static int testWindow(int argc, char* argv[])
 	return app.exec();
 }
 
+class TexturePreviewPanel : public QWidget
+{
+public:
+	explicit TexturePreviewPanel(QWidget* parent = nullptr)
+		: QWidget(parent)
+	{
+		imageLabel_ = new QLabel(this);
+		imageLabel_->setAlignment(Qt::AlignCenter);
+		imageLabel_->setMinimumSize(280, 240);
+		imageLabel_->setStyleSheet("background-color: black;");
+		infoLabel_ = new QLabel(this);
+		infoLabel_->setAlignment(Qt::AlignCenter);
+		infoLabel_->setText("No corresponding texture");
+		QVBoxLayout* layout = new QVBoxLayout(this);
+		layout->addWidget(imageLabel_, 1);
+		layout->addWidget(infoLabel_);
+		setMinimumWidth(280);
+	}
+
+	void setTexture(const QImage& image, int faceId, const QPointF& uv)
+	{
+		if (image.isNull())
+		{
+			imageLabel_->clear();
+			infoLabel_->setText("No corresponding texture");
+			return;
+		}
+		const QPixmap pixmap = QPixmap::fromImage(image).scaled(
+			imageLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+		imageLabel_->setPixmap(pixmap);
+		infoLabel_->setText(QString("Face %1   UV (%2, %3)")
+			.arg(faceId).arg(uv.x(), 0, 'f', 5).arg(uv.y(), 0, 'f', 5));
+	}
+
+private:
+	QLabel* imageLabel_ = nullptr;
+	QLabel* infoLabel_ = nullptr;
+};
+
 class OpenGLWindow : public QDialog
 {
 public:
@@ -105,9 +148,19 @@ public:
 			openGLWidget_ = new OpenGLWidgetPly(_w, _h, this);
 		else
 			openGLWidget_ = new OpenGLWidgetObj(_w, _h, this);
-		layout_ = new QVBoxLayout(this);
+		texturePreviewPanel_ = new TexturePreviewPanel(this);
+		if (!bPly)
+		{
+			static_cast<OpenGLWidgetObj*>(openGLWidget_)->setHoverTexturePreviewCallback(
+				[this](const QImage& image, int faceId, const QPointF& uv)
+				{
+					texturePreviewPanel_->setTexture(image, faceId, uv);
+				});
+		}
+		layout_ = new QHBoxLayout(this);
 		layout_->setContentsMargins(0, 0, 0, 0);
-		layout_->addWidget(openGLWidget_);
+		layout_->addWidget(openGLWidget_, 3);
+		layout_->addWidget(texturePreviewPanel_, 1);
 	}
 
 	void changeMesh(float* _vtcs, unsigned long long _vSz, unsigned int* _inds, unsigned long long _iSz)
@@ -119,11 +172,15 @@ public:
 	{
 		openGLWidget_->setVerticesTexture(_vtcs, _uvs, _img, _vSz);
 		openGLWidget_->setIndices(_inds, _iSz);
+		openGLWidget_->setDrawFaces(true);
+		openGLWidget_->setDrawTexture(true);
+		openGLWidget_->setDrawVertices(false);
 	}
 
 private:
 	OpenGLWidgetMeshAbr* openGLWidget_ = nullptr;
-	QVBoxLayout* layout_ = nullptr;
+	QHBoxLayout* layout_ = nullptr;
+	TexturePreviewPanel* texturePreviewPanel_ = nullptr;
 };
 static void cvMat3CToQImageRGB32(const cv::Mat& mat, QImage& qimg) {
 	if (mat.empty() || mat.channels() != 3) {
@@ -280,7 +337,6 @@ int testQT(int argc, char* argv[])
 }
 
 
-
 class OpenGLWindowTs : public QDialog
 {
 public:
@@ -291,9 +347,15 @@ public:
 		resize(_w, _h);
 
 		openGLWidgetTs_ = new MyOpenGLWidgetTs(_w, _h, this);
-		layout_ = new QVBoxLayout(this);
+		texturePreviewPanel_ = new TexturePreviewPanel(this);
+		openGLWidgetTs_->setTexturePreviewCallback([this](const QImage& image, int faceId, const QPointF& uv)
+			{
+				texturePreviewPanel_->setTexture(image, faceId, uv);
+			});
+		layout_ = new QHBoxLayout(this);
 		layout_->setContentsMargins(0, 0, 0, 0);
-		layout_->addWidget(openGLWidgetTs_);
+		layout_->addWidget(openGLWidgetTs_, 3);
+		layout_->addWidget(texturePreviewPanel_, 1);
 	}
 
 	void changeMesh(const float* _vtcs, unsigned long long _vSz, const unsigned int* _inds, unsigned long long _iSz,
@@ -309,7 +371,8 @@ public:
 
 private:
 	MyOpenGLWidgetTs* openGLWidgetTs_ = nullptr;
-	QVBoxLayout* layout_ = nullptr;
+	QHBoxLayout* layout_ = nullptr;
+	TexturePreviewPanel* texturePreviewPanel_ = nullptr;
 };
 
 namespace
@@ -510,5 +573,63 @@ QT_LYJ_API void debugWindows(int argc, char* argv[])
 QT_LYJ_API int testOpenGLOnly()
 {
 	return testGL();
+}
+
+QT_LYJ_API int testOBJ(const std::string& path)
+{
+	COMMON_LYJ::BaseTriMesh obj;
+	if (!COMMON_LYJ::readOBJMesh(path, obj) || obj.getVn() == 0 || obj.getFn() == 0 ||
+		obj.getTextureCoords().empty() || obj.getTriUVs().size() != obj.getFaces().size())
+	{
+		std::cerr << "Failed to read textured OBJ: " << path << std::endl;
+		return 1;
+	}
+
+	cv::Mat cvImage;
+	QImage image;
+	if (obj.getTexture().decompressCVMat(cvImage))
+		cvMat3CToQImageRGB32(cvImage, image);
+	if (image.isNull())
+	{
+		std::cerr << "Texture image is missing or invalid for OBJ: " << path << std::endl;
+		return 1;
+	}
+
+	const auto& points = obj.getVertexs();
+	const auto& faces = obj.getFaces();
+	const auto& uvs = obj.getTextureCoords();
+	const auto& triUVs = obj.getTriUVs();
+	std::vector<Eigen::Vector3f> expandedPoints;
+	std::vector<Eigen::Vector2f> expandedUVs;
+	expandedPoints.reserve(faces.size() * 3);
+	expandedUVs.reserve(faces.size() * 3);
+	std::vector<uint32_t> indices;
+	indices.reserve(faces.size() * 3);
+	for (size_t faceId = 0; faceId < faces.size(); ++faceId)
+	{
+		for (int corner = 0; corner < 3; ++corner)
+		{
+			const uint32_t pointId = faces[faceId].vId_[corner];
+			const uint32_t uvId = triUVs[faceId].uvId_[corner];
+			if (pointId >= points.size() || uvId >= uvs.size())
+			{
+				std::cerr << "Invalid OBJ vertex/texture index in face " << faceId << std::endl;
+				return 1;
+			}
+			expandedPoints.push_back(points[pointId] / 1000.0f);
+			expandedUVs.push_back(uvs[uvId]);
+			indices.push_back(static_cast<uint32_t>(expandedPoints.size() - 1));
+		}
+	}
+
+	int appArgc = 1;
+	char appName[] = "QT_LYJ_OBJ";
+	char* appArgv[] = { appName, nullptr };
+	QApplication app(appArgc, appArgv);
+	OpenGLWindow* window = new OpenGLWindow(false, 1600, 1200, "OBJ texture viewer");
+	window->changeObj(expandedPoints[0].data(), expandedUVs[0].data(), image,
+		expandedPoints.size(), indices.data(), indices.size() / 3);
+	window->show();
+	return app.exec();
 }
 NSP_QT_LYJ_END

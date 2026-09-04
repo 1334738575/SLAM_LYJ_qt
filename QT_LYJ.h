@@ -52,6 +52,7 @@ struct QT_LYJ_API ProjectionOptions
 
 QT_LYJ_API int testQT(int argc, char* argv[]);
 QT_LYJ_API int testOpenGLOnly();
+QT_LYJ_API int testOBJ(const std::string& path);
 
 QT_LYJ_API bool projectMeshVisibility(
 	const COMMON_LYJ::BaseTriMesh& mesh,
