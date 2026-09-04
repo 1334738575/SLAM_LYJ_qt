@@ -55,38 +55,25 @@ set(${PROJECT_NAME}_INCLUDE_DIRS)
 set(${PROJECT_NAME}_LIBRARIES)
 set(${PROJECT_NAME}_BINARY_DIRS)
 find_package(Qt5 REQUIRED COMPONENTS Widgets Core Gui OpenGL)
-option(QT_LYJ_ENABLE_CUDA "Enable the CUDA mesh projector backend" ON)
+option(QT_LYJ_ENABLE_CUDA "Enable the CUDA mesh projector backend" OFF)
 option(QT_LYJ_ENABLE_VULKAN "Enable the Vulkan mesh projector backend" ON)
+option(QT_LYJ_BUILD_SIBLING_DEPENDENCIES "Build sibling COMMON_LYJ and Vulkan_LYJ sources" ON)
 # message(FATAL_ERROR ${QT5_DIR})
-list(APPEND CMAKE_MODULE_PATH "D:/SLAM_LYJ/dependencies/Glfw")
-find_package(Glfw)
-include_directories(${GLFW_INCLUDE_DIRS})
-list(APPEND CMAKE_MODULE_PATH "D:/SLAM_LYJ/dependencies/Glew")
-find_package(Glew)
-include_directories(${GLEW_INCLUDE_DIRS})
+find_package(glfw3 CONFIG REQUIRED)
+find_package(glew CONFIG REQUIRED)
 # find_package(glm)
 # include_directories(${GLM_INCLUDE_DIRS})
-set(OpenCV_DIR "D:/SLAM_LYJ/dependencies/Opencv/lib")
-find_package(OpenCV REQUIRED)
-set(Eigen3_DIR "D:/SLAM_LYJ/dependencies/Eigen/share/eigen3/cmake")
-find_package(Eigen3)
-if(TARGET sqlite3)
-    message("sqlite3 has found!")
-else()
-    list(APPEND CMAKE_MODULE_PATH "D:/SLAM_LYJ/dependencies/sqlite3")
-    find_package(sqlite3)
-endif()
-list(APPEND ${PROJECT_NAME}_LIBRARIES sqlite3::sqlite3)
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "${sqlite3_BINARY_DIR}\;")
-list(APPEND ${PROJECT_NAME}_INCLUDE_DIRS ${GLFW_INCLUDE_DIRS})
-list(APPEND ${PROJECT_NAME}_INCLUDE_DIRS ${EIGEN3_INCLUDE_DIRS})
-list(APPEND ${PROJECT_NAME}_INCLUDE_DIRS ${GLEW_INCLUDE_DIRS})
+find_package(OpenCV CONFIG REQUIRED)
+find_package(Eigen3 CONFIG REQUIRED)
+find_package(SQLite3 REQUIRED)
+list(APPEND ${PROJECT_NAME}_LIBRARIES SQLite::SQLite3)
 list(APPEND ${PROJECT_NAME}_LIBRARIES
  Qt5::Widgets Qt5::Core Qt5::Gui Qt5::OpenGL
  opengl32 
  glu32 
- ${GLFW_LIBRARIES} 
- ${GLEW_LIBRARIES} 
+ glfw
+ GLEW::glew
+ Eigen3::Eigen
  ${OpenCV_LIBS}
 )
 if(QT_LYJ_ENABLE_CUDA)
@@ -100,11 +87,13 @@ endif()
 
 if(TARGET COMMON_LYJ)
     list(APPEND ${PROJECT_NAME}_LIBRARIES COMMON_LYJ)
+elseif(QT_LYJ_BUILD_SIBLING_DEPENDENCIES AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../SLAM_LYJ_COMMON/CMakeLists.txt")
+    set(COMMON_LYJ_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../SLAM_LYJ_COMMON" "${CMAKE_CURRENT_BINARY_DIR}/COMMON_LYJ")
+    list(APPEND ${PROJECT_NAME}_LIBRARIES COMMON_LYJ)
 else()
-    set(COMMON_LYJ_DIR "D:/SLAM_LYJ_Packages/SLAM_LYJ_COMMON/install/lib/cmake")
-    find_package(COMMON_LYJ)
+    find_package(COMMON_LYJ CONFIG REQUIRED)
     list(APPEND ${PROJECT_NAME}_LIBRARIES COMMON_LYJ::COMMON_LYJ)
-    list(APPEND ${PROJECT_NAME}_BINARY_DIRS "${COMMON_LYJ_DIR}/../../bin;")
 endif()
 if(QT_LYJ_ENABLE_CUDA)
     if(TARGET CUDA_LYJ)
@@ -141,6 +130,10 @@ if(QT_LYJ_ENABLE_VULKAN)
         set(QT_LYJ_VULKAN_TARGET Vulkan_LYJ)
     elseif(TARGET Vulkan_LYJ::Vulkan_LYJ)
         set(QT_LYJ_VULKAN_TARGET Vulkan_LYJ::Vulkan_LYJ)
+    elseif(QT_LYJ_BUILD_SIBLING_DEPENDENCIES AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../SLAM_LYJ_vulkan/CMakeLists.txt")
+        set(VULKAN_LYJ_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../SLAM_LYJ_vulkan" "${CMAKE_CURRENT_BINARY_DIR}/Vulkan_LYJ")
+        set(QT_LYJ_VULKAN_TARGET Vulkan_LYJ)
     else()
         find_package(Vulkan_LYJ CONFIG QUIET)
         if(TARGET Vulkan_LYJ::Vulkan_LYJ)
@@ -184,18 +177,8 @@ if(QT_LYJ_ENABLE_VULKAN)
     endif()
 endif()
 
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/Glfw/Dll;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/Glew/bin/Release/x64;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "E:/anaconda3/pkgs/qt-main-5.15.2-h19c9488_10/Library/bin;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "${OpenCV_INSTALL_PATH}/bin;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/libpng/bin;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/zlib/bin;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "E:/anaconda3/pkgs/icu-73.1-h6c2663c_0/Library/bin;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "E:/anaconda3/pkgs/zstd-1.5.5-hd43e919_2/Library/bin;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/flann/bin\;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/lz4/bin\;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/libjpeg/bin\;")
-list(APPEND ${PROJECT_NAME}_BINARY_DIRS "D:/SLAM_LYJ/dependencies/sqlite3/bin\;")
+get_filename_component(QT_LYJ_DEPENDENCY_BIN_DIR "${Qt5_DIR}/../../../bin" ABSOLUTE)
+list(APPEND ${PROJECT_NAME}_BINARY_DIRS "${QT_LYJ_DEPENDENCY_BIN_DIR};")
 message(STATUS ${${PROJECT_NAME}_BINARY_DIRS})
 
 # list(APPEND ${PROJECT_NAME}_BINARY_DIRS )
@@ -218,7 +201,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
     ${${PROJECT_NAME}_LIBRARIES}
 )
-target_compile_definitions(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_API_EXPORTS) # TODO
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    ${PROJECT_NAME}_API_EXPORTS
+    CV_LOAD_IMAGE_UNCHANGED=cv::IMREAD_UNCHANGED
+) # TODO
 if(QT_LYJ_CUDA_TARGET)
     target_compile_definitions(${PROJECT_NAME} PRIVATE QT_LYJ_WITH_CUDA=1)
 endif()
@@ -242,7 +228,7 @@ if(DEFINED ${PROJECT_NAME}_LIBRARY_OUTPUT_PATH)
 endif()
 
 # ################################example##################################
-add_executable(${PROJECT_NAME}Bin example/main.cpp)
+add_executable(${PROJECT_NAME}Bin example/VulkanQtMain.cpp)
 target_include_directories(${PROJECT_NAME}Bin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${${PROJECT_NAME}_INCLUDE_DIRS})
 target_link_libraries(${PROJECT_NAME}Bin PRIVATE ${PROJECT_NAME} ${${PROJECT_NAME}_LIBRARIES})
 

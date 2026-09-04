@@ -1,4 +1,5 @@
 build/
+build-vulkan-qt/
 Output/
 install/
 tmp/
