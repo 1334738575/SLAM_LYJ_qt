@@ -1,5 +1,7 @@
 #include "QT_LYJ.h"
 
+#include <QGuiApplication>
+
 #include <Eigen/Core>
 
 #include <iostream>
@@ -60,9 +62,12 @@ int main(int argc, char** argv)
 {
 	if (argc != 2)
 		return 2;
+	QGuiApplication app(argc, argv);
 	const std::string backendName = argv[1];
 	QT_LYJ::ProjectorBackend backend;
-	if (backendName == "cuda")
+	if (backendName == "opengl")
+		backend = QT_LYJ::ProjectorBackend::OpenGL;
+	else if (backendName == "cuda")
 		backend = QT_LYJ::ProjectorBackend::CUDA;
 	else if (backendName == "vulkan")
 		backend = QT_LYJ::ProjectorBackend::Vulkan;

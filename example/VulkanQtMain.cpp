@@ -162,7 +162,7 @@ int testViewTextures(int argc, char* argv[])
     }
 
     return QT_LYJ::testTcws(argc, argv, mesh, poses, cameras, images,
-        QT_LYJ::ProjectorBackend::Vulkan);
+        QT_LYJ::ProjectorBackend::OpenGL);
 }
 }
 

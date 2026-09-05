@@ -24,6 +24,7 @@
 #include <stdexcept>
 
 #include "QT_LYJ.h"
+#include "OpenGLProjector.h"
 #include "OpenGLs/OpenGLTest.h"
 #include "OpenGLs/OpenGLWidgetMesh.h"
 #include "Windows/WindowsLyj.h"
@@ -423,6 +424,15 @@ QT_LYJ_API bool projectMeshVisibility(
 	const unsigned int pointCount = preparedMesh.getVn();
 	const unsigned int faceCount = preparedMesh.getFn();
 	pointVisibility.assign(Tcws.size(), COMMON_LYJ::BitFlagVec(static_cast<int>(pointCount)));
+	OpenGLProjector openGLProjector;
+	if (options.backend == ProjectorBackend::OpenGL)
+	{
+		std::string openGLError;
+		if (!openGLProjector.initialize(preparedMesh.getVertexs()[0].data(), pointCount,
+			preparedMesh.getFNormals()[0].data(), preparedMesh.getFaces()[0].vId_, faceCount,
+			&openGLError))
+			return failProjection(openGLError, errorMessage);
+	}
 
 	for (size_t index = 0; index < Tcws.size(); ++index)
 	{
@@ -438,7 +448,20 @@ QT_LYJ_API bool projectMeshVisibility(
 		std::vector<char> visiblePoints(pointCount, 0);
 		std::vector<char> visibleFaces(faceCount, 0);
 
-		if (options.backend == ProjectorBackend::CUDA)
+		if (options.backend == ProjectorBackend::OpenGL)
+		{
+			OpenGLProjectorCamera glCamera;
+			glCamera.width = camera.width;
+			glCamera.height = camera.height;
+			glCamera.cameraModel = camera.model == ProjectorCameraModel::Fisheye ? 1 : 0;
+			glCamera.parameters = camera.parameters;
+			const float maxDepth = finiteVulkanMaxDepth(preparedMesh, Tcw, options.maxDepth, options.minDepth);
+			if (!openGLProjector.project(Tcw.data(), glCamera, options.minDepth, maxDepth,
+				options.normalCosineThreshold, options.visibilityDepthThreshold, depths, faceIds,
+				visiblePoints, visibleFaces, errorMessage))
+				return false;
+		}
+		else if (options.backend == ProjectorBackend::CUDA)
 		{
 #ifdef QT_LYJ_WITH_CUDA
 			const CUDA_LYJ::CameraModel model = camera.model == ProjectorCameraModel::Fisheye
@@ -502,6 +525,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	const std::vector<COMMON_LYJ::CompressedImage>& compressedImages,
 	ProjectorBackend backend)
 {
+	QApplication app(argc, argv);
 	if (compressedImages.size() != Tcws.size())
 	{
 		std::cerr << "Projection failed: compressed image count must match the pose count" << std::endl;
@@ -518,7 +542,6 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	}
 
 
-	QApplication app(argc, argv);
 	QWidget window;
 	window.setWindowTitle("QT_LYJ");
 	window.setWindowFlags(window.windowFlags() | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint);
@@ -551,11 +574,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	projectorCameras.reserve(cameras.size());
 	for (const COMMON_LYJ::PinholeCamera& camera : cameras)
 		projectorCameras.emplace_back(camera);
-#ifdef QT_LYJ_WITH_CUDA
-	const ProjectorBackend backend = ProjectorBackend::CUDA;
-#else
-	const ProjectorBackend backend = ProjectorBackend::Vulkan;
-#endif
+	const ProjectorBackend backend = ProjectorBackend::OpenGL;
 	return testTcws(argc, argv, mesh, Tcws, projectorCameras, compressedImages, backend);
 }
 

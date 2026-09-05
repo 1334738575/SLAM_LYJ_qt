@@ -18,6 +18,7 @@ NSP_QT_LYJ_BEGIN
 
 enum class ProjectorBackend
 {
+	OpenGL,
 	CUDA,
 	Vulkan
 };
@@ -43,7 +44,7 @@ struct QT_LYJ_API ProjectorCamera
 
 struct QT_LYJ_API ProjectionOptions
 {
-	ProjectorBackend backend = ProjectorBackend::CUDA;
+	ProjectorBackend backend = ProjectorBackend::OpenGL;
 	float minDepth = 0.0f;
 	float maxDepth = FLT_MAX;
 	float normalCosineThreshold = 0.5f;
