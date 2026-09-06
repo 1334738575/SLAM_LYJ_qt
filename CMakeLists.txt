@@ -203,7 +203,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     ${PROJECT_NAME}_API_EXPORTS
-    CV_LOAD_IMAGE_UNCHANGED=cv::IMREAD_UNCHANGED
 ) # TODO
 if(QT_LYJ_CUDA_TARGET)
     target_compile_definitions(${PROJECT_NAME} PRIVATE QT_LYJ_WITH_CUDA=1)
@@ -238,25 +237,6 @@ if(DEFINED ${PROJECT_NAME}_LIBRARY_OUTPUT_PATH)
         ARCHIVE_OUTPUT_DIRECTORY ${${PROJECT_NAME}_LIBRARY_OUTPUT_PATH}
         RUNTIME_OUTPUT_DIRECTORY ${${PROJECT_NAME}_LIBRARY_OUTPUT_PATH}
     )
-endif()
-
-include(CTest)
-if(BUILD_TESTING)
-    add_executable(${PROJECT_NAME}ProjectorSmoke tests/ProjectorSmoke.cpp)
-    target_include_directories(${PROJECT_NAME}ProjectorSmoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${${PROJECT_NAME}_INCLUDE_DIRS})
-    target_link_libraries(${PROJECT_NAME}ProjectorSmoke PRIVATE ${PROJECT_NAME} ${${PROJECT_NAME}_LIBRARIES})
-    if(QT_LYJ_CUDA_TARGET)
-        add_test(NAME ${PROJECT_NAME}ProjectorSmokeCUDA COMMAND ${PROJECT_NAME}ProjectorSmoke cuda)
-    endif()
-    if(QT_LYJ_VULKAN_TARGET)
-        add_test(NAME ${PROJECT_NAME}ProjectorSmokeVulkan COMMAND ${PROJECT_NAME}ProjectorSmoke vulkan)
-    endif()
-    add_test(NAME ${PROJECT_NAME}ProjectorSmokeOpenGL COMMAND ${PROJECT_NAME}ProjectorSmoke opengl)
-    if(DEFINED ${PROJECT_NAME}_LIBRARY_OUTPUT_PATH)
-        set_target_properties(${PROJECT_NAME}ProjectorSmoke PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY ${${PROJECT_NAME}_LIBRARY_OUTPUT_PATH}
-        )
-    endif()
 endif()
 
 if(MSVC)

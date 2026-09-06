@@ -67,8 +67,11 @@ void OpenGLWidgetMeshAbr::resizeGL(int w, int h)
     m_w = w > 0 ? w : 1;
     m_h = h > 0 ? h : 1;
     m_projection.setToIdentity();
-    m_projection.perspective(60.0f, m_w / static_cast<float>(m_h), 0.01f, 100.0f);
+    const float radius = std::max(m_boundsRadius, 1.0e-3f);
+    m_projection.perspective(60.0f, m_w / static_cast<float>(m_h),
+        std::max(1.0e-4f, radius * 1.0e-3f), std::max(100.0f, radius * 8.0f));
     initFBO();
+    fitViewToBounds();
     update();
 }
 
@@ -352,6 +355,8 @@ void OpenGLWidgetMeshAbr::initMatrix()
     m_viewInit.lookAt(QVector3D(0, 0, -3), QVector3D(0, 0, 0), QVector3D(0, 1, 0));
     m_viewRotation.setToIdentity();
     m_rotationCenter = QVector3D(0.f, 0.f, 0.f);
+    if (m_hasBounds)
+        fitViewToBounds();
     //QMatrix4x4 QMatrix4x4::lookAt(
     //    const QVector3D & eye,    // 摄像机位置
     //    const QVector3D & center, // 观察目标点
@@ -511,10 +516,13 @@ void OpenGLWidgetMeshAbr::renderWindows()
 
 void OpenGLWidgetMeshAbr::genTexture2D(QImage& _qImg, GLuint& _texId)
 {
+    if (_texId == 0 || _qImg.isNull() || _qImg.width() <= 0 || _qImg.height() <= 0)
+        return;
+    const QImage uploadImage = _qImg.convertToFormat(QImage::Format_RGBA8888);
     glBindTexture(GL_TEXTURE_2D, _texId);
     // 加载纹理图片（Qt可使用QImage，OpenGL用stb_image）
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, _qImg.width(), _qImg.height(),
-        0, GL_RGBA, GL_UNSIGNED_BYTE, _qImg.bits());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, uploadImage.width(), uploadImage.height(),
+        0, GL_RGBA, GL_UNSIGNED_BYTE, uploadImage.constBits());
     glGenerateMipmap(GL_TEXTURE_2D);
     // 7. 设置纹理采样参数（关键！否则纹理全黑）
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -654,6 +662,14 @@ OpenGLWidgetPly::~OpenGLWidgetPly()
 
 void OpenGLWidgetPly::setVertices(const float* const _vtcs, unsigned long long _sz)
 {
+    if (_vtcs == nullptr || _sz == 0)
+    {
+        m_vSize = 0;
+        m_verticesDefault.clear();
+        m_vertices = nullptr;
+        m_hasBounds = false;
+        return;
+    }
     m_vSize = _sz * m_vtxStep;
     m_verticesDefault.assign(m_vSize, -1);
     m_vertices = m_verticesDefault.data();
@@ -663,6 +679,23 @@ void OpenGLWidgetPly::setVertices(const float* const _vtcs, unsigned long long _
         m_verticesDefault[m_vtxStep * i + 1] = _vtcs[3 * i + 1];
         m_verticesDefault[m_vtxStep * i + 2] = _vtcs[3 * i + 2];
     }
+    QVector3D minPoint(m_verticesDefault[0], m_verticesDefault[1], m_verticesDefault[2]);
+    QVector3D maxPoint = minPoint;
+    for (unsigned long long i = 1; i < _sz; ++i)
+    {
+        const QVector3D point(m_verticesDefault[m_vtxStep * i], m_verticesDefault[m_vtxStep * i + 1],
+            m_verticesDefault[m_vtxStep * i + 2]);
+        minPoint.setX(std::min(minPoint.x(), point.x()));
+        minPoint.setY(std::min(minPoint.y(), point.y()));
+        minPoint.setZ(std::min(minPoint.z(), point.z()));
+        maxPoint.setX(std::max(maxPoint.x(), point.x()));
+        maxPoint.setY(std::max(maxPoint.y(), point.y()));
+        maxPoint.setZ(std::max(maxPoint.z(), point.z()));
+    }
+    m_boundsCenter = (minPoint + maxPoint) * 0.5f;
+    m_boundsRadius = std::max((maxPoint - minPoint).length() * 0.5f, 1.0e-3f);
+    m_hasBounds = true;
+    fitViewToBounds();
 }
 void OpenGLWidgetPly::setVerticesTexture(const float* const _vtcs, const float* const _uvs, const QImage& _img, unsigned long long _sz)
 {
@@ -670,8 +703,29 @@ void OpenGLWidgetPly::setVerticesTexture(const float* const _vtcs, const float* 
 }
 void OpenGLWidgetPly::setIndices(const unsigned int* _inds, unsigned long long _sz)
 {
-    m_indices = _inds;
-    m_iSize = _sz * 3;
+	if (_inds == nullptr || _sz == 0)
+	{
+		m_iSize = 0;
+		m_indicesDefault.clear();
+		m_indices = nullptr;
+		return;
+	}
+	m_iSize = _sz * 3;
+	m_indicesDefault.assign(_inds, _inds + m_iSize);
+	m_indices = m_indicesDefault.data();
+}
+
+void OpenGLWidgetMeshAbr::fitViewToBounds()
+{
+    if (!m_hasBounds)
+        return;
+
+    const float radius = std::max(m_boundsRadius, 1.0e-3f);
+    const float distance = radius * 2.5f;
+    m_viewInit.setToIdentity();
+    m_viewInit.lookAt(m_boundsCenter + QVector3D(0.0f, 0.0f, -distance),
+        m_boundsCenter, QVector3D(0.0f, 1.0f, 0.0f));
+    m_rotationCenter = m_boundsCenter;
 }
 
 
@@ -774,6 +828,15 @@ OpenGLWidgetObj::~OpenGLWidgetObj()
 
 void OpenGLWidgetObj::setVerticesTexture(const float* const _vtcs, const float* const _uvs, const QImage& _img, unsigned long long _sz)
 {
+    if (_vtcs == nullptr || _uvs == nullptr || _sz == 0)
+    {
+        m_vSize = 0;
+        m_verticesDefault.clear();
+        m_vertices = nullptr;
+        m_texture = QImage();
+        m_hasBounds = false;
+        return;
+    }
     m_vSize = _sz * m_vtxStep;
     m_verticesDefault.assign(m_vSize, -1);
     m_vertices = m_verticesDefault.data();
@@ -786,6 +849,23 @@ void OpenGLWidgetObj::setVerticesTexture(const float* const _vtcs, const float* 
         m_verticesDefault[m_vtxStep * i + 4] = _uvs[2 * i + 1];
     }
     m_texture = _img;
+    QVector3D minPoint(m_verticesDefault[0], m_verticesDefault[1], m_verticesDefault[2]);
+    QVector3D maxPoint = minPoint;
+    for (unsigned long long i = 1; i < _sz; ++i)
+    {
+        const QVector3D point(m_verticesDefault[m_vtxStep * i], m_verticesDefault[m_vtxStep * i + 1],
+            m_verticesDefault[m_vtxStep * i + 2]);
+        minPoint.setX(std::min(minPoint.x(), point.x()));
+        minPoint.setY(std::min(minPoint.y(), point.y()));
+        minPoint.setZ(std::min(minPoint.z(), point.z()));
+        maxPoint.setX(std::max(maxPoint.x(), point.x()));
+        maxPoint.setY(std::max(maxPoint.y(), point.y()));
+        maxPoint.setZ(std::max(maxPoint.z(), point.z()));
+    }
+    m_boundsCenter = (minPoint + maxPoint) * 0.5f;
+    m_boundsRadius = std::max((maxPoint - minPoint).length() * 0.5f, 1.0e-3f);
+    m_hasBounds = true;
+    fitViewToBounds();
 }
 
 void OpenGLWidgetObj::setHoverTexturePreviewCallback(HoverTexturePreviewCallback callback)
@@ -953,6 +1033,8 @@ void OpenGLWidgetObj::setAttribute()
 void OpenGLWidgetObj::initTexture()
 {
     // 2. 加载纹理图片
+    if (m_texture.isNull())
+        return;
     glGenTextures(1, &m_textureID);
     QImage imgOpengl = m_texture.convertToFormat(QImage::Format_RGBA8888).mirrored(false, true);
     genTexture2D(imgOpengl, m_textureID);
@@ -960,7 +1042,7 @@ void OpenGLWidgetObj::initTexture()
 void OpenGLWidgetObj::drawFBO()
 {
     glActiveTexture(GL_TEXTURE0); // 激活纹理单元0（默认）
-    if (m_bDrawTexture)
+    if (m_bDrawTexture && m_textureID != 0)
         glBindTexture(GL_TEXTURE_2D, m_textureID);
     else
         glBindTexture(GL_TEXTURE_2D, m_textureIDDefault);
@@ -1002,14 +1084,19 @@ void MyOpenGLWidgetTs::setData(const std::vector<COMMON_LYJ::Pose3D>& _Tcws, con
 {
     Tcws_ = _Tcws;
     cams_ = _cams;
-    int sz = _Tcws.size();
+    curId_ = 0;
+    const size_t sz = Tcws_.size();
+    comImgs_.clear();
+    pValids_.clear();
+    if (sz == 0 || _comImgs.empty() || _pValids.empty())
+        return;
     comImgs_.resize(sz);
     pValids_.resize(sz);
     previewImages_.clear();
-    for (int i = 0; i < sz; ++i)
+    for (size_t i = 0; i < sz; ++i)
     {
-        comImgs_[i] = const_cast<COMMON_LYJ::CompressedImage*>(&_comImgs[i]);
-        pValids_[i] = const_cast<COMMON_LYJ::BitFlagVec*>(&_pValids[i]);
+        comImgs_[i] = _comImgs[std::min(i, _comImgs.size() - 1)];
+        pValids_[i] = _pValids[std::min(i, _pValids.size() - 1)];
     }
 }
 
@@ -1093,13 +1180,17 @@ void MyOpenGLWidgetTs::updateTexturePreview()
     }
 
     const size_t frameId = std::min<size_t>(curId_, comImgs_.size() - 1);
-    const QT_LYJ::ProjectorCamera& camera = cams_[cams_.size() == 1 ? 0 : frameId];
+    const size_t cameraId = cams_.size() == 1 ? 0 : std::min(frameId, cams_.size() - 1);
+    const QT_LYJ::ProjectorCamera& camera = cams_[cameraId];
     if (previewImages_.size() <= frameId)
         previewImages_.resize(frameId + 1);
     if (previewImages_[frameId].isNull())
     {
         cv::Mat cvImage;
-        if (!comImgs_[frameId]->decompressCVMat(cvImage))
+        bool decoded = false;
+        try { decoded = comImgs_[frameId].decompressCVMat(cvImage); }
+        catch (const std::exception&) { decoded = false; }
+        if (!decoded)
         {
             clearPreview();
             return;
@@ -1210,14 +1301,20 @@ void MyOpenGLWidgetTs::setAttribute()
 void MyOpenGLWidgetTs::initTexture()
 {
     // 2. 加载纹理图片
-    int sz = Tcws_.size();
+    const int sz = static_cast<int>(std::min(Tcws_.size(), comImgs_.size()));
+    if (sz <= 0)
+        return;
     previewImages_.resize(sz);
     textures_.resize(sz, 0);
     glGenTextures(sz, textures_.data());
     for (int i = 0; i < sz; ++i)
     {
         cv::Mat cvM;
-        comImgs_[i]->decompressCVMat(cvM);
+        bool decoded = false;
+        try { decoded = comImgs_[i].decompressCVMat(cvM); }
+        catch (const std::exception&) { decoded = false; }
+        if (!decoded)
+            continue;
         QImage image;
         cvMat3CToQImageRGB32(cvM, image);
         QImage imgOpengl = image.convertToFormat(QImage::Format_RGBA8888).mirrored(false, true);
@@ -1246,11 +1343,16 @@ void MyOpenGLWidgetTs::updateMatrixAndUBO()
         }
         m_model(i, 3) = T.gett()(i);
     }
-    const QT_LYJ::ProjectorCamera& camera = cams_[cams_.size() == 1 ? 0 : curId_];
-    int pVSz = pValids_[curId_]->size();
+    if (Tcws_.empty() || cams_.empty() || comImgs_.empty() || pValids_.empty() ||
+        curId_ >= Tcws_.size() || curId_ >= pValids_.size())
+        return;
+    const size_t cameraId = cams_.size() == 1 ? 0 : std::min<size_t>(curId_, cams_.size() - 1);
+    const QT_LYJ::ProjectorCamera& camera = cams_[cameraId];
+    const int pVSz = static_cast<int>(std::min<size_t>(pValids_[curId_].size(),
+        static_cast<size_t>(m_vSize / m_vtxStep)));
     for (int i = 0; i < pVSz; ++i)
     {
-        if ((*pValids_[curId_])[i])
+        if (pValids_[curId_][i])
             m_vertices[i * m_vtxStep + 3] = 1;
         else
             m_vertices[i * m_vtxStep + 3] = -1;
@@ -1267,7 +1369,7 @@ void MyOpenGLWidgetTs::updateMatrixAndUBO()
 void MyOpenGLWidgetTs::drawFBO()
 {
     glActiveTexture(GL_TEXTURE0); // 激活纹理单元0（默认）
-    if (m_bDrawTexture)
+    if (m_bDrawTexture && curId_ < textures_.size() && textures_[curId_] != 0)
         glBindTexture(GL_TEXTURE_2D, textures_[curId_]);
     else
         glBindTexture(GL_TEXTURE_2D, m_textureIDDefault);

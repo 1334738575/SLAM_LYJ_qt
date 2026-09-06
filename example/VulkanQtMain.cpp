@@ -168,5 +168,5 @@ int testViewTextures(int argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
-    return testViewTextures(argc, argv);
+	return QT_LYJ::testQT(argc, argv);
 }

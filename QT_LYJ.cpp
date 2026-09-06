@@ -1,13 +1,21 @@
 #include <QApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileSystemModel>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSpinBox>
+#include <QTreeView>
 #include <QVBoxLayout>
 #include <OpenGLs/OpenGLWidget.h>
 
 #include <IO/MeshIO.h>
+#include <IO/SimpleIO.h>
 #include <base/CameraModule.h>
 #include <base/Pose.h>
 
@@ -21,10 +29,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 #include "QT_LYJ.h"
-#include "OpenGLProjector.h"
+#include "OpenGLs/OpenGLProjector.h"
 #include "OpenGLs/OpenGLTest.h"
 #include "OpenGLs/OpenGLWidgetMesh.h"
 #include "Windows/WindowsLyj.h"
@@ -141,6 +151,7 @@ class OpenGLWindow : public QDialog
 public:
 	OpenGLWindow(bool bPly, int _w = 800, int _h = 600, std::string _title = "OpenGL Window", QWidget* parent = nullptr) : QDialog(parent)
 	{
+		setAttribute(Qt::WA_DeleteOnClose);
 		setWindowTitle(QString::fromStdString(_title));
 		setWindowFlags(windowFlags() | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint);
 		resize(_w, _h);
@@ -327,14 +338,15 @@ static int testOpenGL()
 	return app.exec();
 }
 
+static int testOpenGLUnified(int argc, char* argv[]);
+
 int testQT(int argc, char* argv[])
 {
 	// testButton();
 	// testLabel();
 	// testImage();
 	 //testWindow(argc, argv);
-	testOpenGL();
-	return 1;
+	return testOpenGLUnified(argc, argv);
 }
 
 
@@ -343,6 +355,7 @@ class OpenGLWindowTs : public QDialog
 public:
 	OpenGLWindowTs(int _w = 800, int _h = 600, std::string _title = "OpenGL Window Ts", QWidget* parent = nullptr) : QDialog(parent)
 	{
+		setAttribute(Qt::WA_DeleteOnClose);
 		setWindowTitle(QString::fromStdString(_title));
 		setWindowFlags(windowFlags() | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint);
 		resize(_w, _h);
@@ -375,6 +388,366 @@ private:
 	QHBoxLayout* layout_ = nullptr;
 	TexturePreviewPanel* texturePreviewPanel_ = nullptr;
 };
+
+class AssetManagerDialog : public QDialog
+{
+public:
+	explicit AssetManagerDialog(QWidget* parent = nullptr)
+		: QDialog(parent), model_(new QFileSystemModel(this)), tree_(new QTreeView(this))
+	{
+		setWindowTitle("Asset Manager");
+		resize(760, 520);
+		model_->setFilter(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot);
+		model_->setRootPath(QDir::rootPath());
+		tree_->setModel(model_);
+		tree_->setRootIndex(model_->index(QDir::rootPath()));
+		tree_->setSelectionMode(QAbstractItemView::SingleSelection);
+		for (int column = 1; column < model_->columnCount(); ++column)
+			tree_->hideColumn(column);
+		QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+		connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+		QVBoxLayout* layout = new QVBoxLayout(this);
+		layout->addWidget(tree_);
+		layout->addWidget(buttons);
+	}
+
+	QString selectedPath() const
+	{
+		const QModelIndex index = tree_->currentIndex();
+		return index.isValid() ? model_->filePath(index) : QString();
+	}
+
+private:
+	QFileSystemModel* model_ = nullptr;
+	QTreeView* tree_ = nullptr;
+};
+
+class TextureProjectionConfigDialog : public QDialog
+{
+public:
+	explicit TextureProjectionConfigDialog(QWidget* parent = nullptr) : QDialog(parent)
+	{
+		setWindowTitle("Texture Projection");
+		resize(720, 240);
+		dataRoot_ = addPathRow("Image/camera directory", false);
+		poseRoot_ = addPathRow("Pose directory", false);
+		meshPath_ = addPathRow("PLY mesh file", true);
+		frameLimit_ = new QSpinBox(this);
+		frameLimit_->setRange(0, 1000000);
+		frameLimit_->setSpecialValueText("All");
+		QFormLayout* form = new QFormLayout;
+		form->addRow("Image/camera directory", rowFor(dataRoot_));
+		form->addRow("Pose directory", rowFor(poseRoot_));
+		form->addRow("PLY mesh file", rowFor(meshPath_));
+		form->addRow("Frame limit", frameLimit_);
+		QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+		connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+		QVBoxLayout* layout = new QVBoxLayout(this);
+		layout->addLayout(form);
+		layout->addWidget(buttons);
+	}
+
+	QString dataRoot() const { return dataRoot_->text().trimmed(); }
+	QString poseRoot() const { return poseRoot_->text().trimmed(); }
+	QString meshPath() const { return meshPath_->text().trimmed(); }
+	int frameLimit() const { return frameLimit_->value(); }
+
+private:
+	QLineEdit* addPathRow(const QString&, bool file)
+	{
+		QLineEdit* edit = new QLineEdit(this);
+		QWidget* row = new QWidget(this);
+		QHBoxLayout* rowLayout = new QHBoxLayout(row);
+		rowLayout->setContentsMargins(0, 0, 0, 0);
+		rowLayout->addWidget(edit, 1);
+		QPushButton* browse = new QPushButton("Browse", row);
+		QPushButton* manager = new QPushButton("Asset Manager", row);
+		rowLayout->addWidget(browse);
+		rowLayout->addWidget(manager);
+		connect(browse, &QPushButton::clicked, this, [this, edit, file]()
+			{
+				const QString path = file
+					? QFileDialog::getOpenFileName(this, "Select mesh", edit->text(), "PLY files (*.ply);;All files (*.*)")
+					: QFileDialog::getExistingDirectory(this, "Select directory", edit->text());
+				if (!path.isEmpty())
+					edit->setText(path);
+			});
+		connect(manager, &QPushButton::clicked, this, [this, edit]()
+			{
+				AssetManagerDialog dialog(this);
+				if (dialog.exec() == QDialog::Accepted && !dialog.selectedPath().isEmpty())
+					edit->setText(dialog.selectedPath());
+			});
+		edit->setProperty("pathRow", QVariant::fromValue(static_cast<void*>(row)));
+		return edit;
+	}
+
+	QWidget* rowFor(QLineEdit* edit) const
+	{
+		return static_cast<QWidget*>(edit->property("pathRow").value<void*>());
+	}
+
+	QLineEdit* dataRoot_ = nullptr;
+	QLineEdit* poseRoot_ = nullptr;
+	QLineEdit* meshPath_ = nullptr;
+	QSpinBox* frameLimit_ = nullptr;
+};
+
+static bool showPlyFile(const QString& path, QWidget* parent)
+{
+	COMMON_LYJ::BaseTriMesh mesh;
+	COMMON_LYJ::readPLYMesh(path.toStdString(), mesh);
+	if (mesh.getVn() == 0 || mesh.getFn() == 0)
+	{
+		QMessageBox::critical(parent, "PLY load failed", "The file has no valid vertices or faces.");
+		return false;
+	}
+	// Mesh files used by the viewer are conventionally millimetres; use metres
+	// for both PLY and OBJ so their displayed scale is comparable.
+	std::vector<Eigen::Vector3f> displayPoints = mesh.getVertexs();
+	for (Eigen::Vector3f& point : displayPoints)
+		point /= 1000.0f;
+	for (const auto& face : mesh.getFaces())
+		for (int corner = 0; corner < 3; ++corner)
+			if (face.vId_[corner] >= displayPoints.size())
+			{
+				QMessageBox::critical(parent, "PLY load failed", "The PLY contains an invalid face index.");
+				return false;
+			}
+	OpenGLWindow* window = new OpenGLWindow(true, 1600, 1200, "PLY Viewer");
+	window->changeMesh(displayPoints[0].data(), displayPoints.size(), mesh.getFaces()[0].vId_, mesh.getFn());
+	window->show();
+	return true;
+}
+
+static bool showObjFile(const QString& path, QWidget* parent)
+{
+	COMMON_LYJ::BaseTriMesh obj;
+	bool loaded = false;
+	try { loaded = COMMON_LYJ::readOBJMesh(path.toStdString(), obj); }
+	catch (const std::exception& error)
+	{
+		QMessageBox::critical(parent, "OBJ load failed", QString::fromUtf8(error.what()));
+		return false;
+	}
+	if (!loaded || obj.getVn() == 0 || obj.getFn() == 0 ||
+		obj.getTextureCoords().empty() || obj.getTriUVs().size() != obj.getFaces().size())
+	{
+		QMessageBox::critical(parent, "OBJ load failed", "The OBJ or its texture coordinates are invalid.");
+		return false;
+	}
+	cv::Mat cvImage;
+	QImage image;
+	try
+	{
+		if (obj.getTexture().decompressCVMat(cvImage))
+			cvMat3CToQImageRGB32(cvImage, image);
+	}
+	catch (const std::exception&)
+	{
+		// MeshIO historically assumes <obj basename>.jpg.  If an MTL points to
+		// another single texture, load that file as a fallback.
+		std::ifstream mtl(std::filesystem::path(path.toStdString()).replace_extension(".mtl"));
+		std::string key, texturePath;
+		while (mtl >> key)
+		{
+			std::getline(mtl, texturePath);
+			if (key == "map_Kd")
+			{
+				texturePath.erase(0, texturePath.find_first_not_of(" \t"));
+				const auto resolved = std::filesystem::path(path.toStdString()).parent_path() / texturePath;
+				image.load(QString::fromStdString(resolved.lexically_normal().string()));
+				break;
+			}
+		}
+	}
+	if (!image.isNull())
+		image = image.convertToFormat(QImage::Format_RGBA8888);
+	if (image.isNull())
+	{
+		std::ifstream mtl(std::filesystem::path(path.toStdString()).replace_extension(".mtl"));
+		std::string key, texturePath;
+		while (mtl >> key)
+		{
+			std::getline(mtl, texturePath);
+			if (key == "map_Kd")
+			{
+				texturePath.erase(0, texturePath.find_first_not_of(" \t"));
+				const auto resolved = std::filesystem::path(path.toStdString()).parent_path() / texturePath;
+				image.load(QString::fromStdString(resolved.lexically_normal().string()));
+				break;
+			}
+		}
+	}
+	if (image.isNull())
+	{
+		QMessageBox::critical(parent, "OBJ load failed", "The OBJ texture image is missing or invalid.");
+		return false;
+	}
+	const auto& points = obj.getVertexs();
+	const auto& faces = obj.getFaces();
+	const auto& uvs = obj.getTextureCoords();
+	const auto& triUVs = obj.getTriUVs();
+	std::vector<Eigen::Vector3f> expandedPoints;
+	std::vector<Eigen::Vector2f> expandedUVs;
+	std::vector<uint32_t> indices;
+	expandedPoints.reserve(faces.size() * 3);
+	expandedUVs.reserve(faces.size() * 3);
+	indices.reserve(faces.size() * 3);
+	for (size_t faceId = 0; faceId < faces.size(); ++faceId)
+	{
+		for (int corner = 0; corner < 3; ++corner)
+		{
+			const uint32_t pointId = faces[faceId].vId_[corner];
+			const uint32_t uvId = triUVs[faceId].uvId_[corner];
+			if (pointId >= points.size() || uvId >= uvs.size())
+				return false;
+			expandedPoints.push_back(points[pointId] / 1000.0f);
+			expandedUVs.push_back(uvs[uvId]);
+			indices.push_back(static_cast<uint32_t>(expandedPoints.size() - 1));
+		}
+	}
+	OpenGLWindow* window = new OpenGLWindow(false, 1600, 1200, "OBJ Viewer");
+	window->changeObj(expandedPoints[0].data(), expandedUVs[0].data(), image,
+		expandedPoints.size(), indices.data(), indices.size() / 3);
+	window->show();
+	return true;
+}
+
+static bool readProjectionCamera(const std::filesystem::path& path, std::vector<double>& parameters)
+{
+	std::ifstream input(path);
+	parameters.resize(4);
+	for (double& value : parameters)
+	{
+		std::string name;
+		std::string equals;
+		if (!(input >> name >> equals >> value) || equals != "=")
+			return false;
+	}
+	return true;
+}
+
+static size_t projectionFrameCount(const std::filesystem::path& dataRoot,
+	const std::filesystem::path& poseRoot)
+{
+	size_t count = 0;
+	while (std::filesystem::is_regular_file(dataRoot / (std::to_string(count) + ".jpg")) &&
+		std::filesystem::is_regular_file(dataRoot / ("cam_" + std::to_string(count) + ".txt")) &&
+		std::filesystem::is_regular_file(poseRoot / ("rt_" + std::to_string(count) + ".txt")))
+		++count;
+	return count;
+}
+
+static bool showTextureProjection(const TextureProjectionConfigDialog& dialog, QWidget* parent)
+{
+	const std::filesystem::path dataRoot(dialog.dataRoot().toStdString());
+	const std::filesystem::path poseRoot(dialog.poseRoot().toStdString());
+	const std::filesystem::path meshPath(dialog.meshPath().toStdString());
+	if (!std::filesystem::is_directory(dataRoot) || !std::filesystem::is_directory(poseRoot) ||
+		!std::filesystem::is_regular_file(meshPath))
+	{
+		QMessageBox::warning(parent, "Invalid paths", "Enter valid image, pose, and PLY paths.");
+		return false;
+	}
+	size_t frameCount = projectionFrameCount(dataRoot, poseRoot);
+	if (dialog.frameLimit() > 0)
+		frameCount = std::min(frameCount, static_cast<size_t>(dialog.frameLimit()));
+	if (frameCount == 0)
+	{
+		QMessageBox::warning(parent, "No frames", "No complete image/camera/pose sequence was found.");
+		return false;
+	}
+	COMMON_LYJ::BaseTriMesh mesh;
+	COMMON_LYJ::readPLYMesh(meshPath.string(), mesh);
+	if (mesh.getVn() == 0 || mesh.getFn() == 0)
+	{
+		QMessageBox::critical(parent, "Mesh load failed", "The PLY mesh has no valid vertices or faces.");
+		return false;
+	}
+	for (Eigen::Vector3f& point : mesh.getVertexs())
+		point /= 1000.0f;
+	std::vector<COMMON_LYJ::Pose3D> poses(frameCount);
+	std::vector<ProjectorCamera> cameras;
+	std::vector<COMMON_LYJ::CompressedImage> images(frameCount);
+	cameras.reserve(frameCount);
+	for (size_t index = 0; index < frameCount; ++index)
+	{
+		const std::string frame = std::to_string(index);
+		cv::Mat image = cv::imread((dataRoot / (frame + ".jpg")).string(), cv::IMREAD_COLOR);
+		if (image.empty())
+		{
+			QMessageBox::warning(parent, "Image load failed", QString("Could not load frame %1.").arg(index));
+			return false;
+		}
+		cv::pyrDown(image, image);
+		if (!images[index].compressCVMat(image))
+			return false;
+		std::vector<double> cameraParameters;
+		if (!readProjectionCamera(dataRoot / ("cam_" + frame + ".txt"), cameraParameters))
+			return false;
+		for (double& parameter : cameraParameters)
+			parameter /= 2.0;
+		cameras.emplace_back(ProjectorCameraModel::Pinhole, image.cols, image.rows, cameraParameters);
+		if (!COMMON_LYJ::readT34((poseRoot / ("rt_" + frame + ".txt")).string(), poses[index]))
+			return false;
+		poses[index].gett() /= 1000.0;
+	}
+	std::vector<COMMON_LYJ::BitFlagVec> visibility;
+	ProjectionOptions options;
+	options.backend = ProjectorBackend::OpenGL;
+	std::string error;
+	if (!projectMeshVisibility(mesh, poses, cameras, visibility, options, &error))
+	{
+		QMessageBox::critical(parent, "Projection failed", QString::fromStdString(error));
+		return false;
+	}
+	OpenGLWindowTs* window = new OpenGLWindowTs(1600, 1200, "Texture Projection");
+	window->changeMesh(mesh.getVertexs()[0].data(), mesh.getVn(), mesh.getFaces()[0].vId_, mesh.getFn(),
+		poses, cameras, images, visibility);
+	window->show();
+	return true;
+}
+
+static int testOpenGLUnified(int argc, char* argv[])
+{
+	QApplication app(argc, argv);
+	QWidget window;
+	window.setWindowTitle("QT_LYJ Asset Viewer");
+	window.resize(520, 260);
+	QVBoxLayout* layout = new QVBoxLayout(&window);
+	QLabel* title = new QLabel("Choose a viewer");
+	title->setAlignment(Qt::AlignCenter);
+	layout->addWidget(title);
+	QPushButton* plyButton = new QPushButton("Show PLY");
+	QPushButton* objButton = new QPushButton("Show OBJ");
+	QPushButton* projectionButton = new QPushButton("Texture Projection");
+	layout->addWidget(plyButton);
+	layout->addWidget(objButton);
+	layout->addWidget(projectionButton);
+	QObject::connect(plyButton, &QPushButton::clicked, &window, [&window]()
+		{
+			const QString path = QFileDialog::getOpenFileName(&window, "Select PLY", QString(), "PLY files (*.ply)");
+			if (!path.isEmpty())
+				showPlyFile(path, &window);
+		});
+	QObject::connect(objButton, &QPushButton::clicked, &window, [&window]()
+		{
+			const QString path = QFileDialog::getOpenFileName(&window, "Select OBJ", QString(), "OBJ files (*.obj)");
+			if (!path.isEmpty())
+				showObjFile(path, &window);
+		});
+	QObject::connect(projectionButton, &QPushButton::clicked, &window, [&window]()
+		{
+			TextureProjectionConfigDialog dialog(&window);
+			if (dialog.exec() == QDialog::Accepted)
+				showTextureProjection(dialog, &window);
+		});
+	window.show();
+	return app.exec();
+}
 
 namespace
 {
@@ -597,7 +970,14 @@ QT_LYJ_API int testOpenGLOnly()
 QT_LYJ_API int testOBJ(const std::string& path)
 {
 	COMMON_LYJ::BaseTriMesh obj;
-	if (!COMMON_LYJ::readOBJMesh(path, obj) || obj.getVn() == 0 || obj.getFn() == 0 ||
+	bool loaded = false;
+	try { loaded = COMMON_LYJ::readOBJMesh(path, obj); }
+	catch (const std::exception& error)
+	{
+		std::cerr << "Failed to read textured OBJ: " << error.what() << std::endl;
+		return 1;
+	}
+	if (!loaded || obj.getVn() == 0 || obj.getFn() == 0 ||
 		obj.getTextureCoords().empty() || obj.getTriUVs().size() != obj.getFaces().size())
 	{
 		std::cerr << "Failed to read textured OBJ: " << path << std::endl;
@@ -606,8 +986,16 @@ QT_LYJ_API int testOBJ(const std::string& path)
 
 	cv::Mat cvImage;
 	QImage image;
-	if (obj.getTexture().decompressCVMat(cvImage))
-		cvMat3CToQImageRGB32(cvImage, image);
+	try
+	{
+		if (obj.getTexture().decompressCVMat(cvImage))
+			cvMat3CToQImageRGB32(cvImage, image);
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << "Texture image is invalid for OBJ: " << error.what() << std::endl;
+		return 1;
+	}
 	if (image.isNull())
 	{
 		std::cerr << "Texture image is missing or invalid for OBJ: " << path << std::endl;

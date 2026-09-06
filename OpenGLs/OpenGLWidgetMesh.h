@@ -76,6 +76,7 @@ protected:
     virtual void setAttribute() = 0;
     virtual void initTexture() = 0;
     void updateViewInit();
+    void fitViewToBounds();
     virtual void updateMatrixAndUBO() = 0;
     void renderFBO();
     virtual void drawFBO() = 0;
@@ -116,6 +117,9 @@ protected:
     QMatrix4x4 m_model;
     QMatrix4x4 m_viewRotation;
     QVector3D m_rotationCenter;
+    QVector3D m_boundsCenter;
+    float m_boundsRadius = 0.5f;
+    bool m_hasBounds = false;
     //float m_angle = 0.0f;
     //QTimer m_timer;
     QImage m_texture;
@@ -226,8 +230,8 @@ protected:
 protected:
     std::vector<COMMON_LYJ::Pose3D> Tcws_;
     std::vector<QT_LYJ::ProjectorCamera> cams_;
-    std::vector<COMMON_LYJ::CompressedImage*> comImgs_;
-    std::vector<COMMON_LYJ::BitFlagVec*> pValids_;
+    std::vector<COMMON_LYJ::CompressedImage> comImgs_;
+    std::vector<COMMON_LYJ::BitFlagVec> pValids_;
     int curId_ = 0;
     std::vector<uint> pValidTmp_;
     std::vector<GLuint> textures_;
