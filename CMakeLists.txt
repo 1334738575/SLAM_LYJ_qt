@@ -58,6 +58,11 @@ find_package(Qt5 REQUIRED COMPONENTS Widgets Core Gui OpenGL)
 option(QT_LYJ_ENABLE_CUDA "Enable the CUDA mesh projector backend" OFF)
 option(QT_LYJ_ENABLE_VULKAN "Enable the Vulkan mesh projector backend" OFF)
 option(QT_LYJ_BUILD_SIBLING_DEPENDENCIES "Build sibling COMMON_LYJ and Vulkan_LYJ sources" ON)
+# 默认使用同工作区的 Vulkan_LYJ 安装包，避免每次手工传 Vulkan_LYJ_DIR。
+if(QT_LYJ_ENABLE_VULKAN AND NOT Vulkan_LYJ_DIR)
+    set(Vulkan_LYJ_DIR "D:/SLAM_LYJ_Packages/SLAM_LYJ_vulkan/install/lib/cmake"
+        CACHE PATH "Vulkan_LYJ package directory")
+endif()
 # message(FATAL_ERROR ${QT5_DIR})
 list(APPEND CMAKE_MODULE_PATH "D:/SLAM_LYJ/dependencies/Glfw")
 find_package(Glfw)
@@ -248,6 +253,17 @@ add_executable(${PROJECT_NAME}Bin example/main.cpp)
 target_include_directories(${PROJECT_NAME}Bin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${${PROJECT_NAME}_INCLUDE_DIRS})
 target_link_libraries(${PROJECT_NAME}Bin PRIVATE ${PROJECT_NAME} ${${PROJECT_NAME}_LIBRARIES})
 
+# 投影后端冒烟测试（CUDA / Vulkan）
+add_executable(${PROJECT_NAME}ProjectorSmoke tests/ProjectorSmoke.cpp)
+target_include_directories(${PROJECT_NAME}ProjectorSmoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${${PROJECT_NAME}_INCLUDE_DIRS})
+target_link_libraries(${PROJECT_NAME}ProjectorSmoke PRIVATE ${PROJECT_NAME} ${${PROJECT_NAME}_LIBRARIES})
+
+if(DEFINED ${PROJECT_NAME}_LIBRARY_OUTPUT_PATH)
+    set_target_properties(${PROJECT_NAME}ProjectorSmoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${${PROJECT_NAME}_LIBRARY_OUTPUT_PATH}
+    )
+endif()
+
 if(DEFINED ${PROJECT_NAME}_LIBRARY_OUTPUT_PATH)
     set_target_properties(${PROJECT_NAME}Bin PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY ${${PROJECT_NAME}_LIBRARY_OUTPUT_PATH}
@@ -273,6 +289,16 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin # 适用于 DLL 的运行时组件
     INCLUDES DESTINATION include
 )
+
+# Vulkan 是运行时动态库依赖，复制到 QT_LYJ.dll 同目录，避免缺 DLL。
+if(QT_LYJ_VULKAN_TARGET)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:${QT_LYJ_VULKAN_TARGET}>"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+    )
+    install(FILES "$<TARGET_FILE:${QT_LYJ_VULKAN_TARGET}>" DESTINATION bin)
+endif()
 
 # #file
 # install(FILES test.h

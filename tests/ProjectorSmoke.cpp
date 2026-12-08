@@ -1,7 +1,9 @@
-#include "QT_LYJ.h"
+﻿#include "QT_LYJ.h"
+#include <IO/MeshIO.h>
 
 #include <Eigen/Core>
 
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -58,6 +60,89 @@ bool runModel(QT_LYJ::ProjectorBackend backend, QT_LYJ::ProjectorCameraModel mod
 
 int main(int argc, char** argv)
 {
+	if (argc == 5 && (std::string(argv[1]) == "vulkan-real" || std::string(argv[1]) == "vulkan-real-small" ||
+		std::string(argv[1]) == "vulkan-real-id" || std::string(argv[1]) == "cuda-real"))
+	{
+		const bool identityPose = std::string(argv[1]) == "vulkan-real-id";
+		const bool smallImage = std::string(argv[1]) != "cuda-real" &&
+			std::string(argv[1]) != "vulkan-real";
+		const int imageWidth = identityPose ? 256 : (smallImage ? 648 : 2592);
+		const int imageHeight = identityPose ? 256 : (smallImage ? 486 : 1944);
+		const double imageScale = static_cast<double>(imageWidth) / 2592.0;
+		COMMON_LYJ::BaseTriMesh mesh;
+		COMMON_LYJ::readPLYMesh(argv[2], mesh);
+		if (mesh.getVn() == 0 || mesh.getFn() == 0)
+		{
+			std::cerr << "mesh load failed" << std::endl;
+			return 1;
+		}
+		for (Eigen::Vector3f& point : mesh.getVertexs())
+			point *= 0.001f;
+		std::ifstream cameraFile2(argv[3]);
+		std::string line;
+		std::vector<double> cameraValues;
+		while (std::getline(cameraFile2, line))
+		{
+			const size_t equalPos = line.find('=');
+			if (equalPos == std::string::npos)
+				continue;
+			cameraValues.push_back(std::stod(line.substr(equalPos + 1)));
+		}
+		if (cameraValues.size() < 4)
+		{
+			std::cerr << "camera load failed" << std::endl;
+			return 1;
+		}
+		std::ifstream poseFile(argv[4]);
+		std::vector<double> poseValues;
+		double value = 0.0;
+		while (poseFile >> value)
+			poseValues.push_back(value);
+		if (poseValues.size() < 12)
+		{
+			std::cerr << "pose load failed" << std::endl;
+			return 1;
+		}
+		COMMON_LYJ::Pose3D pose;
+		Eigen::Matrix3d rotation;
+		Eigen::Vector3d translation;
+		for (int row = 0; row < 3; ++row)
+		{
+			for (int column = 0; column < 3; ++column)
+				rotation(row, column) = poseValues[static_cast<size_t>(row) * 4 + column];
+			translation(row) = poseValues[static_cast<size_t>(row) * 4 + 3] * 0.001;
+		}
+		pose.setR(rotation);
+		pose.sett(translation);
+		if (identityPose)
+		{
+			pose.setR(Eigen::Matrix3d::Identity());
+			pose.sett(Eigen::Vector3d::Zero());
+		}
+		QT_LYJ::ProjectorCamera camera(QT_LYJ::ProjectorCameraModel::Pinhole,
+			imageWidth, imageHeight, std::vector<double>{ cameraValues[0] * imageScale,
+				cameraValues[1] * imageScale, cameraValues[2] * imageScale,
+				cameraValues[3] * imageScale });
+		std::vector<COMMON_LYJ::BitFlagVec> visibility;
+		QT_LYJ::ProjectionOptions options;
+		options.backend = std::string(argv[1]) == "cuda-real"
+			? QT_LYJ::ProjectorBackend::CUDA : QT_LYJ::ProjectorBackend::Vulkan;
+		options.minDepth = 0.1f;
+		options.maxDepth = 100.0f;
+		options.normalCosineThreshold = 1.1f;
+		std::string error;
+		if (!QT_LYJ::projectMeshVisibility(mesh, { pose }, { camera }, visibility, options, &error))
+		{
+			std::cerr << error << std::endl;
+			return 1;
+		}
+		int visible = 0;
+		for (int i = 0; i < visibility[0].size(); ++i)
+			visible += visibility[0][i] ? 1 : 0;
+		std::cout << "vulkan real mesh visible points=" << visible << std::endl;
+		return visible > 0 ? 0 : 1;
+	}
+
 	if (argc != 2)
 		return 2;
 	const std::string backendName = argv[1];

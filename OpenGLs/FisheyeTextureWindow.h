@@ -42,6 +42,7 @@ namespace QT_LYJ
 		QLineEdit* datasetEdit_ = nullptr;
 		QLineEdit* poseEdit_ = nullptr;
 		QLineEdit* meshEdit_ = nullptr;
+		QComboBox* presetBox_ = nullptr;
 		QComboBox* poseSourceBox_ = nullptr;
 		QSpinBox* startFrameSpin_ = nullptr;
 		QSpinBox* endFrameSpin_ = nullptr;

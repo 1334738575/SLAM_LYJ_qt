@@ -1,4 +1,5 @@
 ﻿#include <QApplication>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileSystemModel>
@@ -439,18 +440,26 @@ public:
 	explicit TextureProjectionConfigDialog(QWidget* parent = nullptr) : QDialog(parent)
 	{
 		setWindowTitle("Texture Projection");
-		resize(720, 240);
+		resize(720, 300);
 		dataRoot_ = addPathRow("Image/camera directory", false);
 		poseRoot_ = addPathRow("Pose directory", false);
 		meshPath_ = addPathRow("PLY mesh file", true);
+		dataRoot_->setText(QStringLiteral("D:/data/1776063823268-tex/tex"));
+		poseRoot_->setText(QStringLiteral("D:/data/1776063823268-tex/tex"));
+		meshPath_->setText(QStringLiteral("D:/data/1776063823268-tex/tex/1.ply"));
 		frameLimit_ = new QSpinBox(this);
 		frameLimit_->setRange(0, 1000000);
 		frameLimit_->setSpecialValueText("All");
+		backendBox_ = new QComboBox(this);
+		backendBox_->addItem("OpenGL");
+		backendBox_->addItem("CUDA");
+		backendBox_->addItem("Vulkan");
 		QFormLayout* form = new QFormLayout;
 		form->addRow("Image/camera directory", rowFor(dataRoot_));
 		form->addRow("Pose directory", rowFor(poseRoot_));
 		form->addRow("PLY mesh file", rowFor(meshPath_));
 		form->addRow("Frame limit", frameLimit_);
+		form->addRow("Projector backend", backendBox_);
 		QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
 		connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -463,6 +472,7 @@ public:
 	QString poseRoot() const { return poseRoot_->text().trimmed(); }
 	QString meshPath() const { return meshPath_->text().trimmed(); }
 	int frameLimit() const { return frameLimit_->value(); }
+	int backend() const { return backendBox_->currentIndex(); }
 
 private:
 	QLineEdit* addPathRow(const QString&, bool file)
@@ -503,6 +513,7 @@ private:
 	QLineEdit* poseRoot_ = nullptr;
 	QLineEdit* meshPath_ = nullptr;
 	QSpinBox* frameLimit_ = nullptr;
+	QComboBox* backendBox_ = nullptr;
 };
 
 static bool showPlyFile(const QString& path, QWidget* parent)
@@ -707,7 +718,18 @@ static bool showTextureProjection(const TextureProjectionConfigDialog& dialog, Q
 	}
 	std::vector<COMMON_LYJ::BitFlagVec> visibility;
 	ProjectionOptions options;
-	options.backend = ProjectorBackend::OpenGL;
+	switch (dialog.backend())
+	{
+	case 1:
+		options.backend = ProjectorBackend::CUDA;
+		break;
+	case 2:
+		options.backend = ProjectorBackend::Vulkan;
+		break;
+	default:
+		options.backend = ProjectorBackend::OpenGL;
+		break;
+	}
 	std::string error;
 	if (!projectMeshVisibility(mesh, poses, cameras, visibility, options, &error))
 	{
@@ -734,6 +756,7 @@ static int testOpenGLUnified(int argc, char* argv[])
 	QString meshArg;
 	QString screenshotArg;
 	QString dialogShotArg;
+	QString projectionDialogShotArg;
 	QString poseArg = QStringLiteral("tcws");
 	QString poseDirArg;
 	QString hoverArg;
@@ -762,6 +785,8 @@ static int testOpenGLUnified(int argc, char* argv[])
 			screenshotArg = arguments[++index];
 		else if (argument == QStringLiteral("--dialog-shot") && index + 1 < arguments.size())
 			dialogShotArg = arguments[++index];
+		else if (argument == QStringLiteral("--projection-dialog-shot") && index + 1 < arguments.size())
+			projectionDialogShotArg = arguments[++index];
 		else if (argument == QStringLiteral("--hover") && index + 1 < arguments.size())
 			hoverArg = arguments[++index];
 		else if (argument == QStringLiteral("--advance") && index + 1 < arguments.size())
@@ -774,6 +799,17 @@ static int testOpenGLUnified(int argc, char* argv[])
 			rotateArg = arguments[++index];
 		else if (argument == QStringLiteral("--hold") && index + 1 < arguments.size())
 			holdFrames = std::max(0, arguments[++index].toInt());
+	}
+	if (!projectionDialogShotArg.isEmpty())
+	{
+		TextureProjectionConfigDialog dialog;
+		dialog.show();
+		QTimer::singleShot(500, &app, [&app, &dialog, projectionDialogShotArg]()
+			{
+				dialog.grab().save(projectionDialogShotArg);
+				app.quit();
+			});
+		return app.exec();
 	}
 	if (!dialogShotArg.isEmpty())
 	{
@@ -957,8 +993,8 @@ static int testOpenGLUnified(int argc, char* argv[])
 		uiText(u8"OBJ + MTL 单纹理查看"));
 	QPushButton* fisheyeButton = makeCard(uiText(u8"贴图预览  ·  鱼眼/针孔"),
 		uiText(u8"网格 + 鱼眼/针孔图像 + 每帧位姿投影"));
-	QPushButton* projectionButton = makeCard(uiText(u8"针孔贴图"),
-		uiText(u8"旧的 Tcws + rt_*.txt 针孔纹理投影"));
+	QPushButton* projectionButton = makeCard(uiText(u8"针孔贴图  ·  后端可选"),
+		uiText(u8"rt_*.txt 针孔投影，可选 OpenGL / CUDA / Vulkan"));
 	grid->addWidget(plyButton, 0, 0);
 	grid->addWidget(objButton, 0, 1);
 	grid->addWidget(fisheyeButton, 1, 0);

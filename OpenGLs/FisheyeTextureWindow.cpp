@@ -150,6 +150,11 @@ namespace QT_LYJ
 		datasetEdit_->setPlaceholderText(fromUtf8(u8"鱼眼含 images/cam0、cams、Tcws；单目含 *.jpg、cam_*.txt"));
 		QPushButton* datasetBrowse = new QPushButton(fromUtf8(u8"浏览…"), dataGroup);
 		QPushButton* datasetAuto = new QPushButton(fromUtf8(u8"自动识别"), dataGroup);
+		presetBox_ = new ArrowComboBox(dataGroup);
+		presetBox_->addItem(fromUtf8(u8"鱼眼双目（snfisheye）"));
+		presetBox_->addItem(fromUtf8(u8"单目针孔（tex）"));
+		presetBox_->setToolTip(fromUtf8(u8"选择后自动填充下面的默认路径，仍可手动修改"));
+		dataForm->addRow(fromUtf8(u8"数据预设"), presetBox_);
 		dataForm->addRow(fromUtf8(u8"数据集目录"), makePathRow(dataGroup, datasetEdit_, datasetBrowse, datasetAuto));
 
 		poseEdit_ = new QLineEdit(dataGroup);
@@ -237,6 +242,23 @@ namespace QT_LYJ
 		connect(datasetBrowse, &QPushButton::clicked, this, &FisheyeTextureDialog::browseDataset);
 		connect(datasetAuto, &QPushButton::clicked, this, &FisheyeTextureDialog::autoFillMesh);
 		connect(meshBrowse, &QPushButton::clicked, this, &FisheyeTextureDialog::browseMesh);
+		const auto applyPreset = [this](int index)
+			{
+				if (index == 0)
+				{
+					datasetEdit_->setText(QStringLiteral("D:/data/snfisheye"));
+					poseEdit_->clear();
+					meshEdit_->setText(QStringLiteral(
+						"D:/SLAM_LYJ_Packages/FastSFM/tmp/points3D_colmap_normals.ply"));
+				}
+				else
+				{
+					datasetEdit_->setText(QStringLiteral("D:/data/1776063823268-tex/tex"));
+					poseEdit_->clear();
+					meshEdit_->setText(QStringLiteral("D:/data/1776063823268-tex/tex/1.ply"));
+				}
+			};
+		connect(presetBox_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyPreset);
 
 		QSettings settings(QStringLiteral("QT_LYJ"), QStringLiteral("FisheyeTexture"));
 		datasetEdit_->setText(settings.value(QStringLiteral("datasetRoot")).toString());
@@ -250,6 +272,8 @@ namespace QT_LYJ
 			textureSizeBox_->setCurrentIndex(textureIndex);
 		pointCloudCheck_->setChecked(settings.value(QStringLiteral("pointCloud"), false).toBool());
 		millimeterCheck_->setChecked(settings.value(QStringLiteral("millimeter"), true).toBool());
+		if (datasetEdit_->text().trimmed().isEmpty())
+			applyPreset(presetBox_->currentIndex());
 	}
 
 	QString FisheyeTextureDialog::datasetRoot() const
