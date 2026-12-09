@@ -1,4 +1,4 @@
-// myopenglwidget.h
+﻿// myopenglwidget.h
 #include <QOpenGLWidget>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
@@ -22,6 +22,7 @@
 #include <QOpenGLFunctions_4_3_Core>
 #include <QVector2D>
 #include <functional>
+#include <map>
 #include "QT_LYJ.h"
 class OpenGLWidgetMeshAbr : public QOpenGLWidget, protected QOpenGLFunctions_4_3_Core
 {
@@ -54,6 +55,8 @@ public:
     void setDrawFaces(bool enabled) { m_bDrawFaces = enabled; }
     void setDrawTexture(bool enabled) { m_bDrawTexture = enabled; }
     void setDrawVertices(bool enabled) { m_bDrawVertices = enabled; }
+    void setPointSize(float size) { m_pointSize = size > 0.0f ? size : 1.0f; }
+    void requestPick() { m_pickRequested = true; }
 
 protected:
     void initializeGL() override;
@@ -77,6 +80,7 @@ protected:
     virtual void initTexture() = 0;
     void updateViewInit();
     void fitViewToBounds();
+    void setViewFromPose(const COMMON_LYJ::Pose3D& pose);
     virtual void updateMatrixAndUBO() = 0;
     void renderFBO();
     virtual void drawFBO() = 0;
@@ -118,8 +122,11 @@ protected:
     QMatrix4x4 m_viewRotation;
     QVector3D m_rotationCenter;
     QVector3D m_boundsCenter;
+    QVector3D m_boundsExtent{ 1.0f, 1.0f, 1.0f };
     float m_boundsRadius = 0.5f;
     bool m_hasBounds = false;
+    bool m_pickRequested = true;
+    bool m_viewInitialized = false;
     //float m_angle = 0.0f;
     //QTimer m_timer;
     QImage m_texture;
@@ -135,6 +142,7 @@ protected:
     bool m_bDrawVertices = true;
     bool m_bDrawFaces = false;
     bool m_bDrawTexture = false;
+    float m_pointSize = 10.0f;
 
     int m_vtxStep = 3;
     int m_pointStep = 3;
@@ -202,8 +210,10 @@ protected:
 
 class MyOpenGLWidgetTs :public OpenGLWidgetObj
 {
+	Q_OBJECT
 public:
 	using TexturePreviewCallback = std::function<void(const QImage&, int, const QPointF&)>;
+	using LazyFrameLoader = std::function<bool(size_t, int, QImage&, COMMON_LYJ::Pose3D&, QT_LYJ::ProjectorCamera&)>;
 
     explicit MyOpenGLWidgetTs(int _w, int _h, QWidget* parent = nullptr);
     ~MyOpenGLWidgetTs();
@@ -213,12 +223,35 @@ public:
         const std::vector<COMMON_LYJ::CompressedImage>& _comImgs,
         const std::vector<COMMON_LYJ::BitFlagVec>& _pValids);
 
+	/// <summary>
+	/// 按帧懒加载纹理（鱼眼数据集可能上千帧，不能一次性解码）。
+	/// loader(frame, side, image, Tcw, camera) 在渲染线程中调用。
+	/// </summary>
+	void setLazyFrames(size_t frameCount, LazyFrameLoader loader);
+	void setCurrentFrame(int frame);
+	void setSide(int side);
+	int currentFrame() const { return static_cast<int>(curId_); }
+	int currentSide() const { return lazySide_; }
+	bool lazyMode() const { return lazyFrames_; }
+	void resetView() { initMatrix(); update(); }
+	void showCameraView(const COMMON_LYJ::Pose3D& pose) { setViewFromPose(pose); update(); }
+	void setInitialPoseView(const COMMON_LYJ::Pose3D& pose)
+	{
+		pendingPoseView_ = pose;
+		hasPendingPoseView_ = true;
+	}
+
 	void setTexturePreviewCallback(TexturePreviewCallback callback);
+
+signals:
+	void frameChanged(int frame);
+	void sideChanged(int side);
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
 	void mouseMoveEvent(QMouseEvent* event) override;
 	void leaveEvent(QEvent* event) override;
+	void paintGL() override;
 
 
     void setAttribute() override;
@@ -226,6 +259,25 @@ protected:
     void updateMatrixAndUBO() override;
     void drawFBO()override;
 
+private:
+	struct LazyCacheEntry
+	{
+		QImage image;
+		COMMON_LYJ::Pose3D pose;
+		QT_LYJ::ProjectorCamera camera;
+		GLuint texture = 0;
+		GLuint depthTexture = 0;
+		size_t use = 0;
+	};
+
+	bool ensureLazyTexture();
+	GLuint renderDepthMap(const COMMON_LYJ::Pose3D& pose,
+		const QT_LYJ::ProjectorCamera& camera, int width, int height);
+	void clearLazyTextures();
+	void updateLazyPreview();
+	void showFacePreview(const QImage& image, const COMMON_LYJ::Pose3D& pose,
+		const QT_LYJ::ProjectorCamera& camera);
+	void updateTexturePreview();
 
 protected:
     std::vector<COMMON_LYJ::Pose3D> Tcws_;
@@ -241,7 +293,18 @@ protected:
 	QTimer previewTimer_;
 	QPoint previewPos_;
 	int previewDelayMs_ = 180;
-
-	void updateTexturePreview();
+	bool lazyFrames_ = false;
+	size_t lazyFrameCount_ = 0;
+	int lazySide_ = 0;
+	LazyFrameLoader lazyLoader_;
+	std::map<size_t, LazyCacheEntry> lazyCache_;
+	size_t lazyCurrentKey_ = static_cast<size_t>(-1);
+	size_t lazyUseCounter_ = 0;
+	GLuint lazyCurrentTexture_ = 0;
+	GLuint lazyCurrentDepthTexture_ = 0;
+	bool depthProgramReady_ = false;
+	QOpenGLShaderProgram depthProgram_;
+	bool hasPendingPoseView_ = false;
+	COMMON_LYJ::Pose3D pendingPoseView_;
 };
 

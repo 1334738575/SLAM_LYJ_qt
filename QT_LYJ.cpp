@@ -1,18 +1,28 @@
-#include <QApplication>
+﻿#include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileSystemModel>
+#include <QFileDialog>
 #include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QKeyEvent>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QSpinBox>
+#include <QStringList>
+#include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <OpenGLs/OpenGLWidget.h>
+#include <OpenGLs/FisheyeTextureWindow.h>
+#include <OpenGLs/ViewerTheme.h>
 
 #include <IO/MeshIO.h>
 #include <IO/SimpleIO.h>
@@ -714,28 +724,264 @@ static bool showTextureProjection(const TextureProjectionConfigDialog& dialog, Q
 static int testOpenGLUnified(int argc, char* argv[])
 {
 	QApplication app(argc, argv);
-	QWidget window;
-	window.setWindowTitle("QT_LYJ Asset Viewer");
-	window.resize(520, 260);
-	QVBoxLayout* layout = new QVBoxLayout(&window);
-	QLabel* title = new QLabel("Choose a viewer");
-	title->setAlignment(Qt::AlignCenter);
-	layout->addWidget(title);
-	QPushButton* plyButton = new QPushButton("Show PLY");
-	QPushButton* objButton = new QPushButton("Show OBJ");
-	QPushButton* projectionButton = new QPushButton("Texture Projection");
-	layout->addWidget(plyButton);
-	layout->addWidget(objButton);
-	layout->addWidget(projectionButton);
-	QObject::connect(plyButton, &QPushButton::clicked, &window, [&window]()
+	QT_LYJ::applyViewerTheme(app);
+
+	const auto uiText = [](const char* text) { return QString::fromUtf8(text); };
+
+	// 命令行：--fisheye-demo <dataset> <mesh> [--pose tcws|tcws-raw|colmap]
+	//         [--frame N] [--side 0|1] [--screenshot out.png]
+	QString datasetArg;
+	QString meshArg;
+	QString screenshotArg;
+	QString dialogShotArg;
+	QString poseArg = QStringLiteral("tcws");
+	QString poseDirArg;
+	QString hoverArg;
+	int advanceFrames = 0;
+	QString panArg;
+	QString rotateArg;
+	int holdFrames = 0;
+	int initialFrame = 0;
+	int initialSide = 0;
+	const QStringList arguments = app.arguments();
+	for (int index = 1; index < arguments.size(); ++index)
+	{
+		const QString& argument = arguments[index];
+		if (argument == QStringLiteral("--fisheye-demo") && index + 2 < arguments.size())
 		{
-			const QString path = QFileDialog::getOpenFileName(&window, "Select PLY", QString(), "PLY files (*.ply)");
+			datasetArg = arguments[++index];
+			meshArg = arguments[++index];
+		}
+		else if (argument == QStringLiteral("--pose") && index + 1 < arguments.size())
+			poseArg = arguments[++index];
+		else if (argument == QStringLiteral("--frame") && index + 1 < arguments.size())
+			initialFrame = std::max(0, arguments[++index].toInt());
+		else if (argument == QStringLiteral("--side") && index + 1 < arguments.size())
+			initialSide = arguments[++index].toInt() == 1 ? 1 : 0;
+		else if (argument == QStringLiteral("--screenshot") && index + 1 < arguments.size())
+			screenshotArg = arguments[++index];
+		else if (argument == QStringLiteral("--dialog-shot") && index + 1 < arguments.size())
+			dialogShotArg = arguments[++index];
+		else if (argument == QStringLiteral("--hover") && index + 1 < arguments.size())
+			hoverArg = arguments[++index];
+		else if (argument == QStringLiteral("--advance") && index + 1 < arguments.size())
+			advanceFrames = std::max(0, arguments[++index].toInt());
+		else if (argument == QStringLiteral("--pan") && index + 1 < arguments.size())
+			panArg = arguments[++index];
+		else if (argument == QStringLiteral("--pose-dir") && index + 1 < arguments.size())
+			poseDirArg = arguments[++index];
+		else if (argument == QStringLiteral("--rotate") && index + 1 < arguments.size())
+			rotateArg = arguments[++index];
+		else if (argument == QStringLiteral("--hold") && index + 1 < arguments.size())
+			holdFrames = std::max(0, arguments[++index].toInt());
+	}
+	if (!dialogShotArg.isEmpty())
+	{
+		QT_LYJ::FisheyeTextureDialog dialog;
+		dialog.show();
+		QTimer::singleShot(800, &app, [&app, &dialog, dialogShotArg]()
+			{
+				dialog.grab().save(dialogShotArg);
+				app.quit();
+			});
+		return app.exec();
+	}
+	if (!datasetArg.isEmpty() && !meshArg.isEmpty())
+	{
+		QT_LYJ::FisheyeTextureOptions options;
+		options.datasetRoot = datasetArg.toStdString();
+		options.poseRoot = poseDirArg.toStdString();
+		options.meshPath = meshArg.toStdString();
+		options.poseSource = poseArg == QStringLiteral("colmap") ? 1 : 0;
+		options.alignMesh = poseArg == QStringLiteral("tcws");
+		std::string error;
+		QT_LYJ::FisheyeTextureWindow* viewer =
+			QT_LYJ::openFisheyeTextureViewer(options, nullptr, &error);
+		if (!viewer)
+		{
+			QMessageBox::critical(nullptr, uiText(u8"贴图加载失败"),
+				QString::fromStdString(error));
+			return 1;
+		}
+		viewer->setInitialFrame(initialFrame, initialSide);
+		if (!screenshotArg.isEmpty())
+		{
+			if (holdFrames > 0)
+			{
+				QTimer* holdTimer = new QTimer(viewer);
+				holdTimer->setInterval(40);
+				QObject::connect(holdTimer, &QTimer::timeout, [viewer, holdTimer, remaining = holdFrames]() mutable
+					{
+						if (--remaining <= 0 || !viewer->viewport())
+						{
+							holdTimer->stop();
+							holdTimer->deleteLater();
+							return;
+						}
+						QKeyEvent press(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+						QApplication::sendEvent(viewer->viewport(), &press);
+					});
+				holdTimer->start();
+			}
+			if (!rotateArg.isEmpty())
+			{
+				const QStringList components = rotateArg.split(QLatin1Char(','));
+				if (components.size() == 2)
+				{
+					const int rotateX = components[0].toInt();
+					const int rotateY = components[1].toInt();
+					QTimer::singleShot(3500, &app, [viewer, rotateX, rotateY]()
+						{
+							QWidget* viewport = viewer->viewport();
+							if (!viewport)
+								return;
+							const QPoint start = viewport->rect().center();
+							QMouseEvent press(QEvent::MouseButtonPress, start, Qt::LeftButton,
+								Qt::LeftButton, Qt::NoModifier);
+							QApplication::sendEvent(viewport, &press);
+							for (int step = 1; step <= 10; ++step)
+							{
+								const QPoint position = start + QPoint(rotateX * step / 10, rotateY * step / 10);
+								QMouseEvent move(QEvent::MouseMove, position, Qt::NoButton,
+									Qt::LeftButton, Qt::NoModifier);
+								QApplication::sendEvent(viewport, &move);
+							}
+							const QPoint end = start + QPoint(rotateX, rotateY);
+							QMouseEvent release(QEvent::MouseButtonRelease, end, Qt::LeftButton,
+								Qt::NoButton, Qt::NoModifier);
+							QApplication::sendEvent(viewport, &release);
+						});
+				}
+			}
+			if (!panArg.isEmpty())
+			{
+				const QStringList components = panArg.split(QLatin1Char(','));
+				if (components.size() == 2)
+				{
+					const int panX = components[0].toInt();
+					const int panY = components[1].toInt();
+					QTimer::singleShot(3500, &app, [viewer, panX, panY]()
+						{
+							QWidget* viewport = viewer->viewport();
+							if (!viewport)
+								return;
+							const QPoint start = viewport->rect().center();
+							QMouseEvent press(QEvent::MouseButtonPress, start, Qt::RightButton,
+								Qt::RightButton, Qt::NoModifier);
+							QApplication::sendEvent(viewport, &press);
+							for (int step = 1; step <= 10; ++step)
+							{
+								const QPoint position = start + QPoint(panX * step / 10, panY * step / 10);
+								QMouseEvent move(QEvent::MouseMove, position, Qt::NoButton,
+									Qt::RightButton, Qt::NoModifier);
+								QApplication::sendEvent(viewport, &move);
+							}
+							const QPoint end = start + QPoint(panX, panY);
+							QMouseEvent release(QEvent::MouseButtonRelease, end, Qt::RightButton,
+								Qt::NoButton, Qt::NoModifier);
+							QApplication::sendEvent(viewport, &release);
+						});
+				}
+			}
+			if (advanceFrames > 0)
+			{
+				QTimer::singleShot(3500, &app, [viewer, advanceFrames]()
+					{
+						if (!viewer->viewport())
+							return;
+						for (int i = 0; i < advanceFrames; ++i)
+						{
+							QKeyEvent press(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+							QApplication::sendEvent(viewer->viewport(), &press);
+						}
+					});
+			}
+			if (!hoverArg.isEmpty())
+			{
+				QTimer::singleShot(4000, &app, [viewer, hoverArg]()
+					{
+						if (!viewer->viewport())
+							return;
+						const QStringList parts = hoverArg.split(QLatin1Char(','));
+						if (parts.size() != 2)
+							return;
+						const QPoint position(parts[0].toInt(), parts[1].toInt());
+						QMouseEvent move(QEvent::MouseMove, position, Qt::NoButton,
+							Qt::NoButton, Qt::NoModifier);
+						QApplication::sendEvent(viewer->viewport(), &move);
+					});
+			}
+			QTimer::singleShot(5000, &app, [&app, viewer, screenshotArg]()
+				{
+					viewer->grab().save(screenshotArg);
+					if (viewer->viewport())
+						viewer->viewport()->grabFramebuffer().save(screenshotArg + QStringLiteral(".gl.png"));
+					app.quit();
+				});
+		}
+		return app.exec();
+	}
+
+	QWidget window;
+	window.setWindowTitle(uiText(u8"QT_LYJ · 可视化工具箱"));
+	window.resize(820, 560);
+	QVBoxLayout* layout = new QVBoxLayout(&window);
+	layout->setContentsMargins(30, 26, 30, 24);
+	layout->setSpacing(6);
+
+	QLabel* title = new QLabel(uiText(u8"QT_LYJ 可视化工具箱"), &window);
+	title->setObjectName(QStringLiteral("title"));
+	layout->addWidget(title);
+	QLabel* subtitle = new QLabel(
+		uiText(u8"网格、鱼眼/针孔图像与位姿的可视化预览。选择一种查看方式开始。"), &window);
+	subtitle->setObjectName(QStringLiteral("subtitle"));
+	layout->addWidget(subtitle);
+	layout->addSpacing(12);
+
+	const auto makeCard = [&window](const QString& name, const QString& detail) {
+		QPushButton* card = new QPushButton(&window);
+		card->setObjectName(QStringLiteral("toolCard"));
+		card->setText(name + QStringLiteral("\n") + detail);
+		card->setCursor(Qt::PointingHandCursor);
+		card->setMinimumHeight(104);
+		card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		return card;
+	};
+
+	QGridLayout* grid = new QGridLayout;
+	grid->setHorizontalSpacing(14);
+	grid->setVerticalSpacing(14);
+	QPushButton* plyButton = makeCard(uiText(u8"网格查看"),
+		uiText(u8"PLY 顶点与面片，支持点云/网格"));
+	QPushButton* objButton = makeCard(uiText(u8"OBJ 贴图"),
+		uiText(u8"OBJ + MTL 单纹理查看"));
+	QPushButton* fisheyeButton = makeCard(uiText(u8"贴图预览  ·  鱼眼/针孔"),
+		uiText(u8"网格 + 鱼眼/针孔图像 + 每帧位姿投影"));
+	QPushButton* projectionButton = makeCard(uiText(u8"针孔贴图"),
+		uiText(u8"旧的 Tcws + rt_*.txt 针孔纹理投影"));
+	grid->addWidget(plyButton, 0, 0);
+	grid->addWidget(objButton, 0, 1);
+	grid->addWidget(fisheyeButton, 1, 0);
+	grid->addWidget(projectionButton, 1, 1);
+	layout->addLayout(grid, 1);
+	layout->addSpacing(6);
+
+	QLabel* footer = new QLabel(
+		uiText(u8"提示：左键拖动旋转，右键拖动平移，滚轮缩放；双击可重新设定旋转中心。"), &window);
+	footer->setObjectName(QStringLiteral("info"));
+	layout->addWidget(footer);
+
+	QObject::connect(plyButton, &QPushButton::clicked, &window, [&window, uiText]()
+		{
+			const QString path = QFileDialog::getOpenFileName(&window,
+				uiText(u8"选择 PLY"), QString(), uiText(u8"PLY 文件 (*.ply);;所有文件 (*.*)"));
 			if (!path.isEmpty())
 				showPlyFile(path, &window);
 		});
-	QObject::connect(objButton, &QPushButton::clicked, &window, [&window]()
+	QObject::connect(objButton, &QPushButton::clicked, &window, [&window, uiText]()
 		{
-			const QString path = QFileDialog::getOpenFileName(&window, "Select OBJ", QString(), "OBJ files (*.obj)");
+			const QString path = QFileDialog::getOpenFileName(&window,
+				uiText(u8"选择 OBJ"), QString(), uiText(u8"OBJ 文件 (*.obj);;所有文件 (*.*)"));
 			if (!path.isEmpty())
 				showObjFile(path, &window);
 		});
@@ -745,7 +991,19 @@ static int testOpenGLUnified(int argc, char* argv[])
 			if (dialog.exec() == QDialog::Accepted)
 				showTextureProjection(dialog, &window);
 		});
+	QObject::connect(fisheyeButton, &QPushButton::clicked, &window, [&window]()
+		{
+			QT_LYJ::showFisheyeTextureViewer(&window);
+		});
 	window.show();
+	if (!screenshotArg.isEmpty())
+	{
+		QTimer::singleShot(1200, &app, [&app, &window, screenshotArg]()
+			{
+				window.grab().save(screenshotArg);
+				app.quit();
+			});
+	}
 	return app.exec();
 }
 
@@ -899,6 +1157,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	ProjectorBackend backend)
 {
 	QApplication app(argc, argv);
+	applyViewerTheme(app);
 	if (compressedImages.size() != Tcws.size())
 	{
 		std::cerr << "Projection failed: compressed image count must match the pose count" << std::endl;
@@ -957,6 +1216,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 QT_LYJ_API void debugWindows(int argc, char* argv[])
 {
 	QApplication app(argc, argv);
+	applyViewerTheme(app);
 	WindowsMatch window;
 	window.show();
 	app.exec();
