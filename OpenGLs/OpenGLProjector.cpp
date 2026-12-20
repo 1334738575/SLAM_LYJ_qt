@@ -27,7 +27,6 @@ uniform vec3 uTranslation;
 uniform vec4 uCamera;
 uniform vec4 uDistortion;
 uniform vec2 uImageSize;
-uniform float uMinDepth;
 uniform float uMaxDepth;
 uniform int uCameraModel;
 
@@ -61,7 +60,7 @@ void main()
     vec3 point = uRotation * position + uTranslation;
     cameraDepth = point.z;
     transformedNormal = uRotation * normal;
-    if (point.z <= uMinDepth || point.z > uMaxDepth) {
+    if (point.z <= 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
@@ -78,15 +77,16 @@ flat in vec3 transformedNormal;
 in float cameraDepth;
 
 uniform float uNormalCosineThreshold;
+uniform float uMinDepth;
 uniform float uMaxDepth;
 
-layout(location = 0) out vec4 result;
+layout(location = 0) out vec2 result;
 
 void main()
 {
-    if (transformedNormal.z >= uNormalCosineThreshold)
+    if (cameraDepth <= uMinDepth || cameraDepth >= uMaxDepth || transformedNormal.z >= uNormalCosineThreshold)
         discard;
-    result = vec4(cameraDepth, float(gl_PrimitiveID + 1), 0.0, 1.0);
+    result = vec2(cameraDepth, float(gl_PrimitiveID + 1));
     gl_FragDepth = clamp(cameraDepth / uMaxDepth, 0.0, 1.0);
 }
 )GLSL";
@@ -142,13 +142,15 @@ public:
 	GLuint program = 0;
 	GLuint vao = 0;
 	GLuint vbo = 0;
-	GLuint ebo = 0;
 	GLuint colorTexture = 0;
 	GLuint depthBuffer = 0;
 	GLuint framebuffer = 0;
 	unsigned int vertexCount = 0;
 	unsigned int faceCount = 0;
 	std::vector<float> vertices;
+	std::vector<float> depthBufferPixels;
+	std::vector<float> depthAndIdPixels;
+	GLenum framebufferFormat = 0;
 	int framebufferWidth = 0;
 	int framebufferHeight = 0;
 	bool initialized = false;
@@ -162,7 +164,6 @@ public:
 			if (framebuffer) gl->glDeleteFramebuffers(1, &framebuffer);
 			if (depthBuffer) gl->glDeleteRenderbuffers(1, &depthBuffer);
 			if (colorTexture) gl->glDeleteTextures(1, &colorTexture);
-			if (ebo) gl->glDeleteBuffers(1, &ebo);
 			if (vbo) gl->glDeleteBuffers(1, &vbo);
 			if (vao) gl->glDeleteVertexArrays(1, &vao);
 			if (program) gl->glDeleteProgram(program);
@@ -250,9 +251,9 @@ public:
 		return setError(errorMessage, "OpenGL projector shader linking failed: " + log);
 	}
 
-	bool createFramebuffer(int width, int height, std::string* errorMessage)
+	bool createFramebuffer(int width, int height, GLenum format, std::string* errorMessage)
 	{
-		if (width == framebufferWidth && height == framebufferHeight && framebuffer)
+		if (width == framebufferWidth && height == framebufferHeight && format == framebufferFormat && framebuffer)
 			return true;
 		if (framebuffer)
 		{
@@ -260,6 +261,7 @@ public:
 			gl->glDeleteRenderbuffers(1, &depthBuffer);
 			gl->glDeleteTextures(1, &colorTexture);
 			framebuffer = depthBuffer = colorTexture = 0;
+			framebufferFormat = 0;
 		}
 		gl->glGenFramebuffers(1, &framebuffer);
 		gl->glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
@@ -267,7 +269,8 @@ public:
 		gl->glBindTexture(GL_TEXTURE_2D, colorTexture);
 		gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+		const GLint internalFormat = format == GL_RED ? GL_R32F : GL_RG32F;
+		gl->glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format, GL_FLOAT, nullptr);
 		gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTexture, 0);
 		gl->glGenRenderbuffers(1, &depthBuffer);
 		gl->glBindRenderbuffer(GL_RENDERBUFFER, depthBuffer);
@@ -279,6 +282,7 @@ public:
 		gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		if (!complete)
 			return setError(errorMessage, "OpenGL projector framebuffer is incomplete");
+		framebufferFormat = format;
 		framebufferWidth = width;
 		framebufferHeight = height;
 		return true;
@@ -300,19 +304,9 @@ bool OpenGLProjector::initialize(const float* vertices, unsigned int vertexCount
 		return false;
 
 	struct Vertex { float position[3]; float normal[3]; };
-	std::vector<Vertex> data(vertexCount);
-	for (unsigned int i = 0; i < vertexCount; ++i)
-	{
-		std::copy_n(vertices + static_cast<size_t>(i) * 3, 3, data[i].position);
-		// Face normals are supplied per face; the vertex shader uses the first
-		// face normal for each triangle through a duplicated indexed stream below.
-		data[i].normal[0] = data[i].normal[1] = data[i].normal[2] = 0.0f;
-	}
-
-	// Use a non-indexed stream so each triangle can carry its own flat normal.
-	data.clear();
+	// Each triangle carries its own flat normal.
+	std::vector<Vertex> data;
 	data.reserve(static_cast<size_t>(faceCount) * 3);
-	std::vector<unsigned int> drawIndices(static_cast<size_t>(faceCount) * 3);
 	for (unsigned int face = 0; face < faceCount; ++face)
 	{
 		for (unsigned int corner = 0; corner < 3; ++corner)
@@ -324,19 +318,14 @@ bool OpenGLProjector::initialize(const float* vertices, unsigned int vertexCount
 			std::copy_n(vertices + static_cast<size_t>(vertex) * 3, 3, item.position);
 			std::copy_n(faceNormals + static_cast<size_t>(face) * 3, 3, item.normal);
 			data.push_back(item);
-			drawIndices[static_cast<size_t>(face) * 3 + corner] =
-				static_cast<unsigned int>(data.size() - 1);
 		}
 	}
 
 	impl_->gl->glGenVertexArrays(1, &impl_->vao);
 	impl_->gl->glGenBuffers(1, &impl_->vbo);
-	impl_->gl->glGenBuffers(1, &impl_->ebo);
 	impl_->gl->glBindVertexArray(impl_->vao);
 	impl_->gl->glBindBuffer(GL_ARRAY_BUFFER, impl_->vbo);
 	impl_->gl->glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(data.size() * sizeof(Vertex)), data.data(), GL_STATIC_DRAW);
-	impl_->gl->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, impl_->ebo);
-	impl_->gl->glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(drawIndices.size() * sizeof(unsigned int)), drawIndices.data(), GL_STATIC_DRAW);
 	impl_->gl->glEnableVertexAttribArray(0);
 	impl_->gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, position)));
 	impl_->gl->glEnableVertexAttribArray(1);
@@ -355,13 +344,32 @@ bool OpenGLProjector::project(const float* Tcw, const OpenGLProjectorCamera& cam
 	std::vector<unsigned int>& faceIds, std::vector<char>& visiblePoints,
 	std::vector<char>& visibleFaces, std::string* errorMessage)
 {
+	return projectImpl(Tcw, camera, minDepth, maxDepth, normalCosineThreshold, visibilityDepthThreshold,
+		depths, visiblePoints, &faceIds, &visibleFaces, errorMessage);
+}
+
+bool OpenGLProjector::projectVisibility(const float* Tcw, const OpenGLProjectorCamera& camera,
+	float minDepth, float maxDepth, float normalCosineThreshold,
+	float visibilityDepthThreshold, std::vector<char>& visiblePoints, std::string* errorMessage)
+{
+	return projectImpl(Tcw, camera, minDepth, maxDepth, normalCosineThreshold, visibilityDepthThreshold,
+		impl_->depthBufferPixels, visiblePoints, nullptr, nullptr, errorMessage);
+}
+
+bool OpenGLProjector::projectImpl(const float* Tcw, const OpenGLProjectorCamera& camera,
+	float minDepth, float maxDepth, float normalCosineThreshold,
+	float visibilityDepthThreshold, std::vector<float>& depths,
+	std::vector<char>& visiblePoints, std::vector<unsigned int>* faceIds,
+	std::vector<char>* visibleFaces, std::string* errorMessage)
+{
 	if (!Tcw || !impl_->initialized || !impl_->vao)
 		return setError(errorMessage, "OpenGL projector is not initialized");
 	if (camera.width <= 0 || camera.height <= 0 || !std::isfinite(maxDepth) || maxDepth <= minDepth)
 		return setError(errorMessage, "invalid OpenGL projector camera or depth range");
 	if (!impl_->context.makeCurrent(&impl_->surface))
 		return setError(errorMessage, "failed to make OpenGL projector context current");
-	if (!impl_->createFramebuffer(camera.width, camera.height, errorMessage))
+	const GLenum format = faceIds ? GL_RG : GL_RED;
+	if (!impl_->createFramebuffer(camera.width, camera.height, format, errorMessage))
 	{
 		impl_->context.doneCurrent();
 		return false;
@@ -370,7 +378,7 @@ bool OpenGLProjector::project(const float* Tcw, const OpenGLProjectorCamera& cam
 	QOpenGLFunctions_3_3_Core* gl = impl_->gl;
 	gl->glBindFramebuffer(GL_FRAMEBUFFER, impl_->framebuffer);
 	gl->glViewport(0, 0, camera.width, camera.height);
-	const GLfloat clearColor[4] = { 0, 0, 0, 0 };
+	const GLfloat clearColor[4] = { std::numeric_limits<float>::max(), 0, 0, 0 };
 	gl->glClearBufferfv(GL_COLOR, 0, clearColor);
 	gl->glClear(GL_DEPTH_BUFFER_BIT);
 	gl->glEnable(GL_DEPTH_TEST);
@@ -396,32 +404,36 @@ bool OpenGLProjector::project(const float* Tcw, const OpenGLProjectorCamera& cam
 	gl->glUniform1i(modelLocation, camera.cameraModel);
 	gl->glUniform1f(normalLocation, normalCosineThreshold);
 	gl->glBindVertexArray(impl_->vao);
-	gl->glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(impl_->faceCount * 3), GL_UNSIGNED_INT, nullptr);
-	gl->glFinish();
+	gl->glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(impl_->faceCount * 3));
 
-	std::vector<float> pixels(static_cast<size_t>(camera.width) * camera.height * 4);
-	gl->glReadPixels(0, 0, camera.width, camera.height, GL_RGBA, GL_FLOAT, pixels.data());
-	depths.assign(static_cast<size_t>(camera.width) * camera.height, std::numeric_limits<float>::max());
-	faceIds.assign(depths.size(), std::numeric_limits<unsigned int>::max());
-	visibleFaces.assign(impl_->faceCount, 0);
-	for (size_t pixel = 0; pixel < depths.size(); ++pixel)
-	{
-		const float depth = pixels[pixel * 4];
-		const float id = pixels[pixel * 4 + 1];
-		if (depth > 0.0f && std::isfinite(depth) && id >= 1.0f)
-		{
-			depths[pixel] = depth;
-			const unsigned int face = static_cast<unsigned int>(id + 0.5f) - 1;
-			if (face < visibleFaces.size())
-			{
-				faceIds[pixel] = face;
-				visibleFaces[face] = 1;
-			}
-		}
-	}
+	const size_t pixelCount = static_cast<size_t>(camera.width) * camera.height;
+	auto& pixels = faceIds ? impl_->depthAndIdPixels : depths;
+	pixels.resize(faceIds ? pixelCount * 2 : pixelCount);
+	gl->glReadPixels(0, 0, camera.width, camera.height, format, GL_FLOAT, pixels.data());
+	const GLenum readError = gl->glGetError();
 	gl->glBindVertexArray(0);
 	gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	impl_->context.doneCurrent();
+	if (readError != GL_NO_ERROR)
+		return setError(errorMessage, "failed to read OpenGL projection");
+
+	if (faceIds)
+	{
+		depths.resize(pixelCount);
+		faceIds->assign(pixelCount, std::numeric_limits<unsigned int>::max());
+		visibleFaces->assign(impl_->faceCount, 0);
+		for (size_t pixel = 0; pixel < pixelCount; ++pixel)
+		{
+			depths[pixel] = pixels[pixel * 2];
+			const float id = pixels[pixel * 2 + 1];
+			if (id >= 1.0f && id <= impl_->faceCount)
+			{
+				const unsigned int face = static_cast<unsigned int>(id) - 1;
+				(*faceIds)[pixel] = face;
+				(*visibleFaces)[face] = 1;
+			}
+		}
+	}
 
 	// The point test mirrors the CUDA/Vulkan projector's depth tolerance and
 	// 3x3 neighborhood fallback, while the visibility buffer itself is produced
@@ -433,13 +445,18 @@ bool OpenGLProjector::project(const float* Tcw, const OpenGLProjectorCamera& cam
 		float v = 0.0f;
 		float pointDepth = 0.0f;
 		if (!projectCameraPoint(Tcw, camera, &impl_->vertices[static_cast<size_t>(point) * 3], u, v, pointDepth) ||
-			pointDepth < minDepth || pointDepth > maxDepth)
+			pointDepth <= minDepth || pointDepth >= maxDepth ||
+			u < 0.0f || u >= camera.width || v < 0.0f || v >= camera.height)
 			continue;
 		const int ui = static_cast<int>(u);
 		const int vi = static_cast<int>(v);
-		if (ui < 0 || ui >= camera.width || vi < 0 || vi >= camera.height)
+		float nearestDepth = depths[static_cast<size_t>(vi) * camera.width + ui];
+		if (nearestDepth != std::numeric_limits<float>::max() &&
+			std::abs(pointDepth - nearestDepth) <= visibilityDepthThreshold)
+		{
+			visiblePoints[point] = 1;
 			continue;
-		float nearestDepth = std::numeric_limits<float>::max();
+		}
 		for (int dy = -1; dy <= 1; ++dy)
 		{
 			for (int dx = -1; dx <= 1; ++dx)

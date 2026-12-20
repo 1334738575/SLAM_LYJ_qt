@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -65,8 +66,20 @@ namespace QT_LYJ
 
 		bool fileExists(const std::string& path)
 		{
-			std::ifstream file(path, std::ios::binary);
-			return file.good();
+			return QFileInfo(QString::fromStdString(path)).isFile();
+		}
+
+		cv::Mat readColorImage(const std::string& path)
+		{
+			// 由 Qt 打开 Unicode 路径，OpenCV 只解码内存里的图像数据。
+			QFile file(QString::fromStdString(path));
+			if (!file.open(QIODevice::ReadOnly))
+				return {};
+			QByteArray bytes = file.readAll();
+			if (bytes.isEmpty() || file.error() != QFile::NoError)
+				return {};
+			const cv::Mat encoded(1, bytes.size(), CV_8UC1, bytes.data());
+			return cv::imdecode(encoded, cv::IMREAD_COLOR);
 		}
 
 		bool isAbsolutePath(const std::string& path)
@@ -102,7 +115,7 @@ namespace QT_LYJ
 		std::vector<std::string> readNonEmptyLines(const std::string& path)
 		{
 			std::vector<std::string> lines;
-			std::ifstream input(path);
+			std::ifstream input(std::filesystem::u8path(path));
 			if (!input.is_open())
 				return lines;
 			std::string line;
@@ -403,7 +416,7 @@ namespace QT_LYJ
 			vertices.clear();
 			triangles.clear();
 
-			std::ifstream input(path, std::ios::binary);
+			std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
 			if (!input.is_open())
 			{
 				if (error)
@@ -799,7 +812,7 @@ namespace QT_LYJ
 
 		if (fileExists(framesPath))
 		{
-			std::ifstream input(framesPath);
+			std::ifstream input(std::filesystem::u8path(framesPath));
 			std::string line;
 			while (std::getline(input, line))
 			{
@@ -994,7 +1007,7 @@ namespace QT_LYJ
 			usedPath.substr(usedPath.size() - 4) == ".bin";
 		if (binary)
 		{
-			std::ifstream input(usedPath, std::ios::binary);
+			std::ifstream input(std::filesystem::u8path(usedPath), std::ios::binary);
 			uint64_t imageCount = 0;
 			input.read(reinterpret_cast<char*>(&imageCount), sizeof(imageCount));
 			if (!input.good() || imageCount == 0 || imageCount > 10000000)
@@ -1036,7 +1049,7 @@ namespace QT_LYJ
 		}
 		else
 		{
-			std::ifstream input(usedPath);
+			std::ifstream input(std::filesystem::u8path(usedPath));
 			std::string line;
 			bool expectPose = true;
 			while (std::getline(input, line))
@@ -1240,7 +1253,7 @@ namespace QT_LYJ
 
 		// 布局自动识别：
 		//   - Tcws/tcw_*.txt + images/cam0|cam1：鱼眼双目
-		//   - 根目录同时有 cam_*.txt 和 rt_*.txt：原来的单目针孔数据集
+		//   - cam_*.txt 和 rt_*.txt：单目数据集，投影模型由相机参数决定
 		const bool hasTcw = QDir(QString::fromStdString(joinPath(root, "Tcws")))
 			.entryList(QStringList() << "tcw_*.txt", QDir::Files).size() > 0;
 		const bool hasMonocularCamera = rootDir.entryList(
@@ -1282,7 +1295,7 @@ namespace QT_LYJ
 		}
 		if (cameras_[0].width <= 0 || cameras_[0].height <= 0)
 		{
-			cv::Mat probe = cv::imread(frames_.front().leftImagePath, cv::IMREAD_COLOR);
+			cv::Mat probe = readColorImage(frames_.front().leftImagePath);
 			if (!probe.empty())
 			{
 				for (int side = 0; side < 2; ++side)
@@ -1351,7 +1364,7 @@ namespace QT_LYJ
 
 		if (monocular_)
 		{
-			status_ = "数据源: " + datasetName_ + "，布局: 单目针孔，位姿: rt_*.txt" +
+			status_ = "数据源: " + datasetName_ + "，布局: 单目，位姿: rt_*.txt" +
 				std::string(sceneScale_ < 1.0f ? "（毫米→米）" : "") +
 				"，帧数: " + std::to_string(frames_.size()) +
 				"，相机: " + makeStatusCamera(cameras_[0]);
@@ -1404,7 +1417,7 @@ namespace QT_LYJ
 		const int targetWidth = std::max(1, static_cast<int>(std::lround(base.width * scale)));
 		const int targetHeight = std::max(1, static_cast<int>(std::lround(base.height * scale)));
 
-		cv::Mat bgr = cv::imread(path, cv::IMREAD_COLOR);
+		cv::Mat bgr = readColorImage(path);
 		if (bgr.empty())
 			return false;
 		if (bgr.cols != targetWidth || bgr.rows != targetHeight)

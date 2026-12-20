@@ -1,0 +1,26 @@
+slam_shared_library(QT_LYJ Windows/WindowsMatch2D.cpp)
+slam_headers(QT_LYJ Windows/WindowsMatch2D.h)
+target_link_libraries(QT_LYJ PUBLIC COMMON_LYJ ImageProcess_LYJ PRIVATE
+    SLAM_LYJ_src OPTIMIZE_LYJ PATH_PLAN_LYJ opencv_highgui)
+if(TARGET Vulkan_LYJ)
+    target_link_libraries(QT_LYJ PRIVATE Vulkan_LYJ)
+endif()
+if(TARGET CUDA_LYJ)
+    target_link_libraries(QT_LYJ PRIVATE CUDA_LYJ)
+endif()
+
+if(SLAM_LYJ_BUILD_UI)
+    target_sources(QT_LYJ PRIVATE
+        Viewer/QtViewer.cpp Viewer/PointAlignViewer.cpp Viewer/ReconstructionViewer.cpp
+        UI/Studio.cpp UI/MainWindow.cpp UI/UiUtils.cpp UI/FeatureView.cpp UI/MapView.cpp
+        UI/MatchView.cpp UI/PairMatrixView.cpp UI/PipelineWorker.cpp UI/MultiFishWorker.cpp
+        UI/RemoteControlServer.cpp)
+    set_target_properties(QT_LYJ PROPERTIES AUTOMOC ON)
+    target_compile_definitions(QT_LYJ PRIVATE SLAM_LYJ_USE_QT_VIEWER=1)
+    target_link_libraries(QT_LYJ PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
+        Qt${QT_VERSION_MAJOR}::OpenGL Qt${QT_VERSION_MAJOR}::Network)
+    if(QT_VERSION_MAJOR EQUAL 6)
+        target_link_libraries(QT_LYJ PRIVATE Qt6::OpenGLWidgets)
+    endif()
+    slam_headers(QT_LYJ Viewer UI/Studio.h)
+endif()

@@ -34,11 +34,16 @@
 #endif
 #ifdef QT_LYJ_WITH_VULKAN
 #include <VulkanInclude.h>
+#ifdef QT_LYJ_VULKAN_DLL
+#include <windows.h>
+#include <delayimp.h>
+#endif
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -707,7 +712,6 @@ static bool showTextureProjection(const TextureProjectionConfigDialog& dialog, Q
 	}
 	std::vector<COMMON_LYJ::BitFlagVec> visibility;
 	ProjectionOptions options;
-	options.backend = ProjectorBackend::OpenGL;
 	std::string error;
 	if (!projectMeshVisibility(mesh, poses, cameras, visibility, options, &error))
 	{
@@ -1016,20 +1020,41 @@ namespace
 		return false;
 	}
 
-	float finiteVulkanMaxDepth(const COMMON_LYJ::BaseTriMesh& mesh,
-		const Eigen::Matrix<float, 3, 4>& Tcw, float requestedMaxDepth, float minDepth)
+#ifdef QT_LYJ_VULKAN_DLL
+	bool loadVulkanProjector()
 	{
-		if (std::isfinite(requestedMaxDepth) &&
-			requestedMaxDepth < std::numeric_limits<float>::max() * 0.5f)
-			return requestedMaxDepth;
-		float maxDepth = minDepth;
-		for (const Eigen::Vector3f& point : mesh.getVertexs())
+		__try
 		{
-			const float depth = Tcw.row(2).head<3>().dot(point) + Tcw(2, 3);
-			maxDepth = std::max(maxDepth, depth);
+			return SUCCEEDED(__HrLoadAllImportsForDll(QT_LYJ_VULKAN_DLL));
 		}
-		return std::max(minDepth * 2.0f, maxDepth * 1.01f + 1.0f);
+		__except (GetExceptionCode() == VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND) ||
+			GetExceptionCode() == VcppException(ERROR_SEVERITY_ERROR, ERROR_PROC_NOT_FOUND)
+			? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+		{
+			return false;
+		}
 	}
+#endif
+
+	float farDepth(const Eigen::AlignedBox3f& bounds, const Matrix3x4f& Tcw, float minDepth)
+	{
+		// The farthest corner maximizes camera-space Z for the entire bounding box.
+		float depth = Tcw(2, 3);
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const float weight = Tcw(2, axis);
+			depth += weight * (weight >= 0.0f ? bounds.max()[axis] : bounds.min()[axis]);
+		}
+		return std::max(minDepth * 2.0f, std::max(minDepth, depth) * 1.01f + 1.0f);
+	}
+
+#if defined(QT_LYJ_WITH_CUDA) || defined(QT_LYJ_WITH_VULKAN)
+	bool sameCamera(const ProjectorCamera& a, const ProjectorCamera& b)
+	{
+		return &a == &b || (a.width == b.width && a.height == b.height &&
+			a.model == b.model && a.parameters == b.parameters);
+	}
+#endif
 }
 
 QT_LYJ_API bool projectMeshVisibility(
@@ -1047,106 +1072,167 @@ QT_LYJ_API bool projectMeshVisibility(
 	if (cameras.size() != 1 && cameras.size() != Tcws.size())
 		return failProjection("camera count must be one or match the pose count", errorMessage);
 
-	COMMON_LYJ::BaseTriMesh preparedMesh = mesh;
-	preparedMesh.enableFCenters();
-	preparedMesh.calculateFCenters();
-	preparedMesh.enableFNormals();
-	preparedMesh.calculateFNormals();
-	const unsigned int pointCount = preparedMesh.getVn();
-	const unsigned int faceCount = preparedMesh.getFn();
-	pointVisibility.assign(Tcws.size(), COMMON_LYJ::BitFlagVec(static_cast<int>(pointCount)));
-	OpenGLProjector openGLProjector;
-	if (options.backend == ProjectorBackend::OpenGL)
-	{
-		std::string openGLError;
-		if (!openGLProjector.initialize(preparedMesh.getVertexs()[0].data(), pointCount,
-			preparedMesh.getFNormals()[0].data(), preparedMesh.getFaces()[0].vId_, faceCount,
-			&openGLError))
-			return failProjection(openGLError, errorMessage);
-	}
+	if (!std::isfinite(options.minDepth) || !(options.maxDepth > std::max(0.0f, options.minDepth)))
+		return failProjection("invalid projection depth range", errorMessage);
 
-	for (size_t index = 0; index < Tcws.size(); ++index)
+	for (const auto& camera : cameras)
 	{
-		const ProjectorCamera& camera = cameras[cameras.size() == 1 ? 0 : index];
-		if (camera.width <= 0 || camera.height <= 0 || camera.parameters[0] <= 0.0f || camera.parameters[1] <= 0.0f)
+		if (camera.width <= 0 || camera.height <= 0 || !(camera.parameters[0] > 0.0f) || !(camera.parameters[1] > 0.0f))
 			return failProjection("camera dimensions and focal lengths must be positive", errorMessage);
-
-		Eigen::Matrix<float, 3, 4> Tcw;
-		Tcw.block(0, 0, 3, 3) = Tcws[index].getR().cast<float>();
-		Tcw.block(0, 3, 3, 1) = Tcws[index].gett().cast<float>();
-		std::vector<float> depths(static_cast<size_t>(camera.width) * camera.height);
-		std::vector<unsigned int> faceIds(depths.size(), UINT32_MAX);
-		std::vector<char> visiblePoints(pointCount, 0);
-		std::vector<char> visibleFaces(faceCount, 0);
-
-		if (options.backend == ProjectorBackend::OpenGL)
-		{
-			OpenGLProjectorCamera glCamera;
-			glCamera.width = camera.width;
-			glCamera.height = camera.height;
-			glCamera.cameraModel = camera.model == ProjectorCameraModel::Fisheye ? 1 : 0;
-			glCamera.parameters = camera.parameters;
-			const float maxDepth = finiteVulkanMaxDepth(preparedMesh, Tcw, options.maxDepth, options.minDepth);
-			if (!openGLProjector.project(Tcw.data(), glCamera, options.minDepth, maxDepth,
-				options.normalCosineThreshold, options.visibilityDepthThreshold, depths, faceIds,
-				visiblePoints, visibleFaces, errorMessage))
-				return false;
-		}
-		else if (options.backend == ProjectorBackend::CUDA)
-		{
-#ifdef QT_LYJ_WITH_CUDA
-			const CUDA_LYJ::CameraModel model = camera.model == ProjectorCameraModel::Fisheye
-				? CUDA_LYJ::CameraModel::Fisheye : CUDA_LYJ::CameraModel::Pinhole;
-			CUDA_LYJ::ProHandle handle = CUDA_LYJ::initProjector(
-				preparedMesh.getVertexs()[0].data(), pointCount, preparedMesh.getFCenters()[0].data(),
-				preparedMesh.getFNormals()[0].data(), preparedMesh.getFaces()[0].vId_, faceCount,
-				const_cast<float*>(camera.parameters.data()), camera.width, camera.height, model);
-			if (!handle)
-				return failProjection("failed to initialize CUDA projector", errorMessage);
-			CUDA_LYJ::ProjectorCache cache(pointCount, faceCount, camera.width, camera.height);
-			CUDA_LYJ::project(handle, cache, Tcw.data(), depths.data(), faceIds.data(),
-				visiblePoints.data(), visibleFaces.data(), options.minDepth, options.maxDepth,
-				options.normalCosineThreshold, options.visibilityDepthThreshold);
-			CUDA_LYJ::release(handle);
-#else
-			return failProjection("QT_LYJ was built without CUDA projector support", errorMessage);
-#endif
-		}
-		else
-		{
-#ifdef QT_LYJ_WITH_VULKAN
-			const LYJ_VK::CameraModel model = camera.model == ProjectorCameraModel::Fisheye
-				? LYJ_VK::CameraModel::Fisheye : LYJ_VK::CameraModel::Pinhole;
-			LYJ_VK::ProVKHandle handle = LYJ_VK::initProjectorVK(
-				preparedMesh.getVertexs()[0].data(), pointCount, preparedMesh.getFCenters()[0].data(),
-				preparedMesh.getFNormals()[0].data(), preparedMesh.getFaces()[0].vId_, faceCount,
-				const_cast<float*>(camera.parameters.data()), camera.width, camera.height, model);
-			if (!handle)
-				return failProjection("failed to initialize Vulkan projector", errorMessage);
-			LYJ_VK::ProVKCacheHandle cache = LYJ_VK::initProjectorVKCache(handle);
-			if (!cache)
-			{
-				LYJ_VK::releaseVK(handle);
-				return failProjection("failed to initialize Vulkan projector cache", errorMessage);
-			}
-			const float maxDepth = finiteVulkanMaxDepth(preparedMesh, Tcw, options.maxDepth, options.minDepth);
-			LYJ_VK::projectVK(handle, cache, Tcw.data(), depths.data(), faceIds.data(),
-				visiblePoints.data(), visibleFaces.data(), options.minDepth, maxDepth,
-				options.normalCosineThreshold, options.visibilityDepthThreshold);
-			LYJ_VK::releaseProjectorVKCache(cache);
-			LYJ_VK::releaseVK(handle);
-#else
-			return failProjection("QT_LYJ was built without Vulkan projector support", errorMessage);
-#endif
-		}
-
-		for (unsigned int pointIndex = 0; pointIndex < pointCount; ++pointIndex)
-			if (visiblePoints[pointIndex])
-				pointVisibility[index].setFlag(pointIndex, true);
 	}
-	if (errorMessage)
-		errorMessage->clear();
-	return true;
+
+	const auto& vertices = mesh.getVertexs();
+	const auto& faces = mesh.getFaces();
+	const unsigned int pointCount = mesh.getVn();
+	const unsigned int faceCount = mesh.getFn();
+	std::vector<Eigen::Vector3f> normals(faceCount);
+	for (size_t i = 0; i < faceCount; ++i)
+	{
+		const auto& ids = faces[i].vId_;
+		if (ids[0] >= pointCount || ids[1] >= pointCount || ids[2] >= pointCount)
+			return failProjection("mesh contains an invalid face index", errorMessage);
+		const auto& origin = vertices[ids[0]];
+		normals[i] = (vertices[ids[1]] - origin).cross(vertices[ids[2]] - origin);
+		if (!normals[i].isZero())
+			normals[i].normalize();
+	}
+
+	const bool automaticDepth = options.backend != ProjectorBackend::CUDA &&
+		(!std::isfinite(options.maxDepth) || options.maxDepth >= std::numeric_limits<float>::max() * 0.5f);
+	Eigen::AlignedBox3f bounds;
+	if (automaticDepth)
+	{
+		for (const auto& point : vertices)
+			bounds.extend(point);
+	}
+
+	// Commit only complete batches so a failed Vulkan frame can be retried from the first pose.
+	std::vector<char> visiblePoints(pointCount);
+	auto projectFrames = [&](auto&& projectFrame) {
+		std::vector<COMMON_LYJ::BitFlagVec> visibility;
+		visibility.reserve(Tcws.size());
+		for (size_t index = 0; index < Tcws.size(); ++index)
+		{
+			const auto& camera = cameras[cameras.size() == 1 ? 0 : index];
+			Matrix3x4f Tcw;
+			Tcws[index].getMatrix34f(Tcw);
+			const float maxDepth = automaticDepth ? farDepth(bounds, Tcw, options.minDepth) : options.maxDepth;
+			if (!projectFrame(Tcw.data(), camera, maxDepth))
+				return false;
+			visibility.emplace_back(static_cast<int>(pointCount));
+			auto& flags = visibility.back();
+			for (unsigned int point = 0; point < pointCount; ++point)
+				if (visiblePoints[point])
+					flags.setFlag(point, true);
+		}
+		pointVisibility.swap(visibility);
+		if (errorMessage)
+			errorMessage->clear();
+		return true;
+	};
+
+	const float* positions = vertices.front().data();
+	const float* faceNormals = normals.front().data();
+	const unsigned int* indices = faces.front().vId_;
+#ifdef QT_LYJ_WITH_VULKAN
+	if (options.backend == ProjectorBackend::Vulkan || options.backend == ProjectorBackend::Auto)
+	{
+		try
+		{
+#ifdef QT_LYJ_VULKAN_DLL
+			static const bool available = loadVulkanProjector();
+			if (!available)
+				throw std::runtime_error("Vulkan projector DLL or runtime unavailable");
+#endif
+			const auto vulkanModel = [](const ProjectorCamera& camera) {
+				return camera.model == ProjectorCameraModel::Fisheye
+					? LYJ_VK::CameraModel::Fisheye : LYJ_VK::CameraModel::Pinhole;
+			};
+			const auto* activeCamera = &cameras.front();
+			auto parameters = activeCamera->parameters;
+			std::unique_ptr<void, decltype(&LYJ_VK::releaseVK)> projector(
+				LYJ_VK::initProjectorVK(positions, pointCount, nullptr, faceNormals, indices, faceCount,
+					parameters.data(), activeCamera->width, activeCamera->height, vulkanModel(*activeCamera)),
+				LYJ_VK::releaseVK);
+			if (!projector)
+				throw std::runtime_error("failed to initialize Vulkan projector");
+			std::unique_ptr<void, decltype(&LYJ_VK::releaseProjectorVKCache)> cache(
+				LYJ_VK::initProjectorVKCache(projector.get()), LYJ_VK::releaseProjectorVKCache);
+			if (!cache)
+				throw std::runtime_error("failed to initialize Vulkan projector cache");
+
+			return projectFrames([&](float* Tcw, const ProjectorCamera& camera, float maxDepth) {
+				if (!sameCamera(*activeCamera, camera))
+				{
+					if (!LYJ_VK::setProjectorVKCamera(projector.get(), cache.get(), camera.parameters.data(),
+						camera.width, camera.height, vulkanModel(camera)))
+						throw std::runtime_error("failed to update Vulkan projector camera");
+					activeCamera = &camera;
+				}
+				LYJ_VK::projectVK(projector.get(), cache.get(), Tcw, nullptr, nullptr,
+					visiblePoints.data(), nullptr, options.minDepth, maxDepth,
+					options.normalCosineThreshold, options.visibilityDepthThreshold);
+				return true;
+			});
+		}
+		catch (const std::exception& error)
+		{
+			if (options.backend == ProjectorBackend::Vulkan)
+				return failProjection(error.what(), errorMessage);
+		}
+	}
+#else
+	if (options.backend == ProjectorBackend::Vulkan)
+		return failProjection("QT_LYJ was built without Vulkan projector support", errorMessage);
+#endif
+
+	if (options.backend == ProjectorBackend::CUDA)
+	{
+#ifdef QT_LYJ_WITH_CUDA
+		try
+		{
+			std::unique_ptr<void, decltype(&CUDA_LYJ::release)> projector(nullptr, CUDA_LYJ::release);
+			CUDA_LYJ::ProjectorCache cache;
+			const ProjectorCamera* activeCamera = nullptr;
+			return projectFrames([&](float* Tcw, const ProjectorCamera& camera, float maxDepth) {
+				if (!activeCamera || !sameCamera(*activeCamera, camera))
+				{
+					const auto model = camera.model == ProjectorCameraModel::Fisheye
+						? CUDA_LYJ::CameraModel::Fisheye : CUDA_LYJ::CameraModel::Pinhole;
+					auto parameters = camera.parameters;
+					projector.reset();
+					projector.reset(CUDA_LYJ::initProjector(positions, pointCount, nullptr, faceNormals, indices,
+						faceCount, parameters.data(), camera.width, camera.height, model));
+					if (!projector)
+						return failProjection("failed to initialize CUDA projector", errorMessage);
+					activeCamera = &camera;
+				}
+				CUDA_LYJ::project(projector.get(), cache, Tcw, nullptr, nullptr, visiblePoints.data(),
+					nullptr, options.minDepth, maxDepth, options.normalCosineThreshold, options.visibilityDepthThreshold);
+				return true;
+			});
+		}
+		catch (const std::exception& error)
+		{
+			return failProjection(error.what(), errorMessage);
+		}
+#else
+		return failProjection("QT_LYJ was built without CUDA projector support", errorMessage);
+#endif
+	}
+
+	OpenGLProjector projector;
+	if (!projector.initialize(positions, pointCount, faceNormals, indices, faceCount, errorMessage))
+		return false;
+	return projectFrames([&](float* Tcw, const ProjectorCamera& camera, float maxDepth) {
+		OpenGLProjectorCamera glCamera;
+		glCamera.width = camera.width;
+		glCamera.height = camera.height;
+		glCamera.cameraModel = camera.model == ProjectorCameraModel::Fisheye ? 1 : 0;
+		glCamera.parameters = camera.parameters;
+		return projector.projectVisibility(Tcw, glCamera, options.minDepth, maxDepth,
+			options.normalCosineThreshold, options.visibilityDepthThreshold, visiblePoints, errorMessage);
+	});
 }
 
 QT_LYJ_API int testTcws(int argc, char* argv[],
@@ -1206,8 +1292,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	projectorCameras.reserve(cameras.size());
 	for (const COMMON_LYJ::PinholeCamera& camera : cameras)
 		projectorCameras.emplace_back(camera);
-	const ProjectorBackend backend = ProjectorBackend::OpenGL;
-	return testTcws(argc, argv, mesh, Tcws, projectorCameras, compressedImages, backend);
+	return testTcws(argc, argv, mesh, Tcws, projectorCameras, compressedImages, ProjectorBackend::Auto);
 }
 
 

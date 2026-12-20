@@ -68,12 +68,12 @@ namespace QT_LYJ
 
 	private slots:
 		void onFrameSliderChanged(int value);
-		void onFrameChanged(int frame);
 		void onSideChanged(int side);
 		void onResetView();
 
 	private:
 		void buildUi();
+		void showCurrentCameraView();
 		void updateFrameInfo();
 
 		std::shared_ptr<FisheyeTextureDataset> dataset_;
@@ -90,7 +90,7 @@ namespace QT_LYJ
 		QCheckBox* verticesCheck_ = nullptr;
 		QCheckBox* facesCheck_ = nullptr;
 		QCheckBox* textureCheck_ = nullptr;
-		bool syncing_ = false;
+		QCheckBox* followCameraCheck_ = nullptr;
 	};
 
 	/// 打开配置对话框，加载数据集并显示预览窗口。

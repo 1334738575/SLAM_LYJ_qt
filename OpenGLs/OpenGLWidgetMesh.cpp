@@ -1314,6 +1314,9 @@ GLuint MyOpenGLWidgetTs::renderDepthMap(const COMMON_LYJ::Pose3D& pose,
     GLuint depthBuffer = 0;
     glGenFramebuffers(1, &fbo);
     glGenRenderbuffers(1, &depthBuffer);
+    // 主场景还要继续绘制，切到深度图之前先保存主场景的帧缓冲。
+    GLint previousFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
     glBindRenderbuffer(GL_RENDERBUFFER, depthBuffer);
@@ -1321,16 +1324,14 @@ GLuint MyOpenGLWidgetTs::renderDepthMap(const COMMON_LYJ::Pose3D& pose,
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
         glDeleteRenderbuffers(1, &depthBuffer);
         glDeleteFramebuffers(1, &fbo);
         glDeleteTextures(1, &texture);
         return 0;
     }
 
-    GLint previousFbo = 0;
     GLint previousViewport[4] = { 0, 0, 0, 0 };
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
     glGetIntegerv(GL_VIEWPORT, previousViewport);
     const GLboolean depthTestWasEnabled = glIsEnabled(GL_DEPTH_TEST);
 
@@ -1391,7 +1392,6 @@ bool MyOpenGLWidgetTs::ensureLazyTexture()
         cached->second.use = ++lazyUseCounter_;
         lazyCurrentKey_ = key;
         lazyCurrentTexture_ = cached->second.texture;
-        lazyCurrentDepthTexture_ = cached->second.depthTexture;
         return cached->second.texture != 0;
     }
 

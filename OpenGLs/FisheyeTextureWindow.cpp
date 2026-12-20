@@ -136,7 +136,7 @@ namespace QT_LYJ
 		title->setObjectName(QStringLiteral("title"));
 		layout->addWidget(title);
 		QLabel* subtitle = new QLabel(
-			fromUtf8(u8"支持鱼眼双目（Tcws+Tlr）和原来的单目针孔（cam_*.txt + rt_*.txt）数据集。"), this);
+			fromUtf8(u8"支持鱼眼双目（Tcws + Tlr）和单目鱼眼或针孔（cam_*.txt + rt_*.txt）数据集。"), this);
 		subtitle->setObjectName(QStringLiteral("subtitle"));
 		layout->addWidget(subtitle);
 
@@ -153,7 +153,7 @@ namespace QT_LYJ
 		dataForm->addRow(fromUtf8(u8"数据集目录"), makePathRow(dataGroup, datasetEdit_, datasetBrowse, datasetAuto));
 
 		poseEdit_ = new QLineEdit(dataGroup);
-		poseEdit_->setPlaceholderText(fromUtf8(u8"单目针孔 rt_*.txt 所在目录；留空则使用数据集目录"));
+		poseEdit_->setPlaceholderText(fromUtf8(u8"单目 rt_*.txt 所在目录，留空则使用数据集目录"));
 		QPushButton* poseBrowse = new QPushButton(fromUtf8(u8"浏览…"), dataGroup);
 		dataForm->addRow(fromUtf8(u8"单目位姿目录"), makePathRow(dataGroup, poseEdit_, poseBrowse));
 		connect(poseBrowse, &QPushButton::clicked, this, [this]()
@@ -316,11 +316,11 @@ namespace QT_LYJ
 				fromUtf8(u8"数据集目录不存在。"));
 			return;
 		}
-		if (!QDir(dir.filePath(QStringLiteral("Tcws"))).exists() &&
-			!QDir(dir.filePath(QStringLiteral("images"))).exists())
+		if (!dir.exists(QStringLiteral("Tcws")) && !dir.exists(QStringLiteral("images")) &&
+			!dir.exists(QStringLiteral("cam_0.txt")))
 		{
 			QMessageBox::warning(this, fromUtf8(u8"数据集结构不符"),
-				fromUtf8(u8"该目录下没有 Tcws/ 或 images/，请确认选择的是鱼眼数据集根目录。"));
+				fromUtf8(u8"请选择含 cam_0.txt 的单目目录或含 Tcws/、images/ 的双目目录。"));
 			return;
 		}
 
@@ -449,10 +449,13 @@ namespace QT_LYJ
 		toolbarLayout->addWidget(facesCheck_);
 		toolbarLayout->addWidget(textureCheck_);
 		toolbarLayout->addStretch(1);
-		toolbarLayout->addStretch(1);
 
+		followCameraCheck_ = new QCheckBox(fromUtf8(u8"跟随相机"), toolbar);
+		followCameraCheck_->setToolTip(fromUtf8(u8"勾选后，切帧或切换左右目时同步调整观察视角"));
+		toolbarLayout->addWidget(followCameraCheck_);
 		QPushButton* cameraView = new QPushButton(fromUtf8(u8"相机视角"), toolbar);
 		cameraView->setCursor(Qt::PointingHandCursor);
+		cameraView->setToolTip(fromUtf8(u8"将视角对准当前帧相机一次"));
 		QPushButton* reset = new QPushButton(fromUtf8(u8"重置视角"), toolbar);
 		reset->setCursor(Qt::PointingHandCursor);
 		toolbarLayout->addWidget(cameraView);
@@ -599,7 +602,7 @@ namespace QT_LYJ
 			{
 				frameSlider_->setValue(std::min(frameSlider_->maximum(), frameSlider_->value() + 1));
 			});
-		connect(viewport_, &MyOpenGLWidgetTs::frameChanged, this, &FisheyeTextureWindow::onFrameChanged);
+		connect(viewport_, &MyOpenGLWidgetTs::frameChanged, frameSlider_, &QSlider::setValue);
 		connect(viewport_, &MyOpenGLWidgetTs::sideChanged, this, &FisheyeTextureWindow::onSideChanged);
 		connect(leftButton_, &QPushButton::clicked, this, [this]() { onSideChanged(0); });
 		connect(rightButton_, &QPushButton::clicked, this, [this]() { onSideChanged(1); });
@@ -619,37 +622,27 @@ namespace QT_LYJ
 				viewport_->update();
 			});
 		connect(reset, &QPushButton::clicked, this, &FisheyeTextureWindow::onResetView);
-		connect(cameraView, &QPushButton::clicked, this, [this]()
+		connect(cameraView, &QPushButton::clicked, this, &FisheyeTextureWindow::showCurrentCameraView);
+		connect(followCameraCheck_, &QCheckBox::toggled, this, [this](bool checked)
 			{
-				if (!dataset_ || dataset_->frameCount() == 0)
-					return;
-				viewport_->showCameraView(dataset_->pose(
-					static_cast<size_t>(viewport_->currentFrame()), viewport_->currentSide()));
+				if (checked)
+					showCurrentCameraView();
 			});
+	}
+
+	void FisheyeTextureWindow::showCurrentCameraView()
+	{
+		if (!dataset_ || dataset_->frameCount() == 0)
+			return;
+		viewport_->showCameraView(dataset_->pose(
+			static_cast<size_t>(viewport_->currentFrame()), viewport_->currentSide()));
 	}
 
 	void FisheyeTextureWindow::onFrameSliderChanged(int value)
 	{
-		if (dataset_)
-		{
-			viewport_->setCurrentFrame(value);
-			if (dataset_->frameCount() > 0)
-			{
-				const int frame = std::clamp(value, 0, static_cast<int>(dataset_->frameCount()) - 1);
-				const int side = dataset_->monocular() ? 0 : viewport_->currentSide();
-				viewport_->showCameraView(dataset_->pose(static_cast<size_t>(frame), side));
-			}
-		}
-		updateFrameInfo();
-	}
-
-	void FisheyeTextureWindow::onFrameChanged(int frame)
-	{
-		if (syncing_)
-			return;
-		syncing_ = true;
-		frameSlider_->setValue(frame);
-		syncing_ = false;
+		viewport_->setCurrentFrame(value);
+		if (followCameraCheck_->isChecked())
+			showCurrentCameraView();
 		updateFrameInfo();
 	}
 
@@ -661,9 +654,8 @@ namespace QT_LYJ
 		viewport_->setSide(side);
 		leftButton_->setChecked(side == 0);
 		rightButton_->setChecked(side == 1);
-		if (dataset_ && dataset_->frameCount() > 0)
-			viewport_->showCameraView(dataset_->pose(
-				static_cast<size_t>(viewport_->currentFrame()), side));
+		if (followCameraCheck_->isChecked())
+			showCurrentCameraView();
 		updateFrameInfo();
 	}
 
@@ -679,11 +671,10 @@ namespace QT_LYJ
 		if (dataset_->monocular())
 			side = 0;
 		frame = std::clamp(frame, 0, static_cast<int>(dataset_->frameCount()) - 1);
-		viewport_->setCurrentFrame(frame);
 		frameSlider_->setValue(frame);
 		onSideChanged(side);
-		viewport_->showCameraView(dataset_->pose(static_cast<size_t>(frame), side == 0 ? 0 : 1));
-		updateFrameInfo();
+		viewport_->setInitialPoseView(dataset_->pose(static_cast<size_t>(frame), viewport_->currentSide()));
+		viewport_->update();
 	}
 
 	void FisheyeTextureWindow::updateFrameInfo()
@@ -706,7 +697,7 @@ namespace QT_LYJ
 		const QString pathText = QString::fromStdString(path);
 		const int slash = pathText.lastIndexOf('/');
 		const QString name = slash >= 0 ? pathText.mid(slash + 1) : pathText;
-		imageLabel_->setText(QStringLiteral("%1\n源帧 #%2")
+		imageLabel_->setText(fromUtf8(u8"%1\n源帧 #%2")
 			.arg(name).arg(info.sourceFrame));
 		cameraLabel_->setText(cameraSummary(dataset_->camera(side)));
 	}

@@ -420,7 +420,7 @@ namespace QT_LYJ
 				continue;
 			const cv::Point &pt1 = _keyPoints1[m.first];
 			pt2 = _keyPoints2[m.second] + cv::Point(_img1.cols, 0);
-			cv::line(_img2Show, pt1, pt2, _color);
+			cv::line(_img2Show, pt1, pt2, _color, 2);
 			// cv::circle(_img2Show, pt1, 3, _color);
 			// cv::circle(_img2Show, pt2, 3, _color);
 		}

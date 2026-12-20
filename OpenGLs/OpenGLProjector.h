@@ -35,9 +35,20 @@ public:
 		std::vector<unsigned int>& faceIds, std::vector<char>& visiblePoints,
 		std::vector<char>& visibleFaces, std::string* errorMessage = nullptr);
 
+	bool projectVisibility(const float* Tcw, const OpenGLProjectorCamera& camera,
+		float minDepth, float maxDepth, float normalCosineThreshold,
+		float visibilityDepthThreshold, std::vector<char>& visiblePoints,
+		std::string* errorMessage = nullptr);
+
 private:
-		class Impl;
-		Impl* impl_ = nullptr;
+	bool projectImpl(const float* Tcw, const OpenGLProjectorCamera& camera,
+		float minDepth, float maxDepth, float normalCosineThreshold,
+		float visibilityDepthThreshold, std::vector<float>& depths,
+		std::vector<char>& visiblePoints, std::vector<unsigned int>* faceIds,
+		std::vector<char>* visibleFaces, std::string* errorMessage);
+
+	class Impl;
+	Impl* impl_ = nullptr;
 };
 
 }

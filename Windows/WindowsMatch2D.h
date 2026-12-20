@@ -68,7 +68,7 @@ namespace QT_LYJ
 		cv::Mat m_imgTmp2;
 		cv::Rect m_rect1;
 		cv::Rect m_rect2;
-		ShowStatus m_status = SDEFAULT;
+		ShowStatus m_status = SPOINT;
 		std::function<void(const std::string &)> m_printFunc = nullptr; //  ‰≥ˆdebug–≈œ¢
 
 		Data2DPoint m_dt2DP;

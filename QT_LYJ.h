@@ -20,7 +20,8 @@ enum class ProjectorBackend
 {
 	OpenGL,
 	CUDA,
-	Vulkan
+	Vulkan,
+	Auto // Prefer Vulkan and fall back to OpenGL.
 };
 
 enum class ProjectorCameraModel
@@ -44,7 +45,7 @@ struct QT_LYJ_API ProjectorCamera
 
 struct QT_LYJ_API ProjectionOptions
 {
-	ProjectorBackend backend = ProjectorBackend::OpenGL;
+	ProjectorBackend backend = ProjectorBackend::Auto;
 	float minDepth = 0.0f;
 	float maxDepth = FLT_MAX;
 	float normalCosineThreshold = 0.5f;
