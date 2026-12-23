@@ -971,7 +971,7 @@ static int testOpenGLUnified(int argc, char* argv[])
 	layout->addSpacing(6);
 
 	QLabel* footer = new QLabel(
-		uiText(u8"提示：左键拖动旋转，右键拖动平移，滚轮缩放；双击可重新设定旋转中心。"), &window);
+		uiText(u8"提示：左键拖动旋转，Ctrl+左键/中键/右键拖动平移，Shift+左键拖动缩放，滚轮缩放；双击可重新设定旋转中心。"), &window);
 	footer->setObjectName(QStringLiteral("info"));
 	layout->addWidget(footer);
 

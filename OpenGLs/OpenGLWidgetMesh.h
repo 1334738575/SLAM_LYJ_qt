@@ -92,6 +92,8 @@ protected:
 private:
     void initJustRenderProgram();
     void updateRotationCenter(const QPoint& pos);
+    void applyZoom(float steps, const QPointF& cursor);
+    float sceneUnitsPerPixel() const;
 
 
 protected:
@@ -153,12 +155,14 @@ protected:
     int m_iSize = 0;
 
 
-    float m_detX = 0;             // X移动，绑定鼠标右键的横向
-    float m_detY = 0;             // Y移动，绑定鼠标右键的纵向
+    // 屏幕空间平移量（场景位移）：X 向右为正，Y 向上为正
+    float m_detX = 0;
+    float m_detY = 0;
     float m_zoom = 1.0f;
     float m_detZ = 0;             // Z移动，绑定鼠标滚轴
-    bool m_isPressLeft = false;          // 鼠标是否按下
-    bool m_isPressRight = false;          // 鼠标是否按下
+    bool m_isPressLeft = false;          // 左键拖动：旋转
+    bool m_isPressRight = false;         // 右键 / 中键 / Ctrl+左键拖动：平移
+    bool m_isPressZoom = false;          // Shift+左键拖动：缩放
     QPoint m_lastPos;          // 上一个鼠标位置
 };
 

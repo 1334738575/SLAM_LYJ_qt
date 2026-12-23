@@ -475,7 +475,7 @@ namespace QT_LYJ
 
 		QLabel* hint = new QLabel(
 			fromUtf8(u8"←/→ 切帧  ·  S 切换左右目  ·  T 贴图  ·  F 网格  ·  V 点云  ·  R 重置  ·  "
-				u8"左键旋转 / 右键·中键平移 / 滚轮缩放  ·  悬停面片查看原图"),
+				u8"左键旋转 / Ctrl+左键·中键·右键平移 / Shift+左键拖动缩放 / 滚轮缩放  ·  悬停面片查看原图"),
 			this);
 		hint->setObjectName(QStringLiteral("info"));
 		left->addWidget(hint);

@@ -83,24 +83,28 @@ void OpenGLWidgetMeshAbr::resizeGL(int w, int h)
 void OpenGLWidgetMeshAbr::mousePressEvent(QMouseEvent* event)
 {
     const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
-    if (event->button() == Qt::LeftButton && !shift)
+    const bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
+    m_isPressLeft = false;
+    m_isPressRight = false;
+    m_isPressZoom = false;
+    if (event->button() == Qt::LeftButton && !shift && !ctrl)
     {
+        // 左键拖动：旋转
         m_isPressLeft = true;
-        m_isPressRight = false;
         m_lastPos = event->pos();
     }
     else if (event->button() == Qt::RightButton || event->button() == Qt::MiddleButton ||
-        (event->button() == Qt::LeftButton && shift))
+        (event->button() == Qt::LeftButton && ctrl))
     {
-        // 右键 / 中键 / Shift+左键 平移
-        m_isPressLeft = false;
+        // 右键 / 中键 / Ctrl+左键 平移（与 MeshLab 一致）
         m_isPressRight = true;
         m_lastPos = event->pos();
     }
-    else
+    else if (event->button() == Qt::LeftButton && shift)
     {
-        m_isPressLeft = false;
-        m_isPressRight = false;
+        // Shift+左键拖动：缩放（与 MeshLab 一致）
+        m_isPressZoom = true;
+        m_lastPos = event->pos();
     }
 }
 void OpenGLWidgetMeshAbr::mouseMoveEvent(QMouseEvent* event)
@@ -110,28 +114,35 @@ void OpenGLWidgetMeshAbr::mouseMoveEvent(QMouseEvent* event)
     const float dy = static_cast<float>(event->y() - m_lastPos.y());
     if (m_isPressLeft)
     {
-        const int maxSide = m_w > m_h ? m_w : m_h;
+        const int maxSide = std::max(m_w, m_h);
         const float rotateSpeed = maxSide > 0 ? 180.0f / static_cast<float>(maxSide) : 0.2f;
-        // 与 FastSFM 的 QtViewer 保持一致：yaw 绕世界 Y，pitch 绕世界 X，
-        // 组合顺序为 Rx * Ry（先 yaw 再 pitch），拖动方向 = 场景跟随鼠标。
-        QMatrix4x4 yaw;
-        yaw.rotate(dx * rotateSpeed, QVector3D(0.f, 1.0f, 0.0f));
-        QMatrix4x4 pitch;
-        pitch.rotate(dy * rotateSpeed, QVector3D(1.f, 0.0f, 0.0f));
-        QMatrix4x4 delta = pitch * yaw;
-        m_viewRotation = delta * m_viewRotation;
+        // MeshLab 风格 trackball：拖动方向决定屏幕空间旋转轴，模型跟随鼠标转动。
+        // 以 viewInit 的相机基为准，避免使用固定世界轴时视角变化后旋转方向发飘。
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (len > 1.0e-6f)
+        {
+            const QMatrix4x4 invViewInit = m_viewInit.inverted();
+            const QVector3D axisWorld = invViewInit.mapVector(QVector3D(dy, dx, 0.0f) / len);
+            QMatrix4x4 delta;
+            delta.rotate(len * rotateSpeed, axisWorld);
+            m_viewRotation = delta * m_viewRotation;
+        }
         m_lastPos = event->pos();
         update();
     }
     else if (m_isPressRight)
     {
-        const int minSide = m_w < m_h ? m_w : m_h;
-        const float panSpeed = minSide > 0 ? 2.0f / static_cast<float>(minSide) : 0.002f;
-        // 与 FastSFM 的 panByScreenDelta 一致：场景跟随鼠标平移；
-        // 除以 zoom 让放大后平移速度在屏幕上保持稳定。
-        const float zoomFactor = std::max(0.03f, m_zoom);
-        m_detY += dy * panSpeed / zoomFactor;
-        m_detX -= dx * panSpeed / zoomFactor;
+        // 平移量按当前视距换算，模型在屏幕上与鼠标 1:1 跟随。
+        const float unitsPerPixel = sceneUnitsPerPixel();
+        m_detX += dx * unitsPerPixel;
+        m_detY -= dy * unitsPerPixel;
+        m_lastPos = event->pos();
+        update();
+    }
+    else if (m_isPressZoom)
+    {
+        // 上移放大、下移缩小，行为与 MeshLab 的 Shift+左键拖动缩放一致。
+        applyZoom(std::clamp(-dy * 0.05f, -4.0f, 4.0f), QPointF(event->pos()));
         m_lastPos = event->pos();
         update();
     }
@@ -155,6 +166,7 @@ void OpenGLWidgetMeshAbr::mouseReleaseEvent(QMouseEvent* event)
     {
         m_isPressLeft = false;
         m_isPressRight = false;
+        m_isPressZoom = false;
     }
     else if (event->button() == Qt::RightButton || event->button() == Qt::MiddleButton)
     {
@@ -190,15 +202,30 @@ void OpenGLWidgetMeshAbr::keyReleaseEvent(QKeyEvent* event)
 {
     QOpenGLWidget::keyReleaseEvent(event);
 }
-void OpenGLWidgetMeshAbr::wheelEvent(QWheelEvent* event)
+float OpenGLWidgetMeshAbr::sceneUnitsPerPixel() const
 {
-    const float steps = event->angleDelta().y() / 120.0f;
+    bool invertible = false;
+    const QMatrix4x4 inverseView = m_view.inverted(&invertible);
+    if (invertible)
+    {
+        const QVector3D cameraPosition = inverseView.map(QVector3D(0.0f, 0.0f, 0.0f));
+        const QVector3D forward = inverseView.mapVector(QVector3D(0.0f, 0.0f, -1.0f)).normalized();
+        const float depth = QVector3D::dotProduct(m_rotationCenter - cameraPosition, forward);
+        if (depth > 1.0e-4f)
+            return 0.57735f * depth * 2.0f / static_cast<float>(std::max(1, m_h));
+    }
+    return 2.0f / static_cast<float>(std::max(1, std::min(m_w, m_h)));
+}
+
+void OpenGLWidgetMeshAbr::applyZoom(float steps, const QPointF& cursor)
+{
+    if (!std::isfinite(steps) || steps == 0.0f)
+        return;
     const float oldZoom = m_zoom;
     const float newZoom = std::clamp(oldZoom * std::pow(1.15f, steps), 0.03f, 30.0f);
     const float ratio = newZoom / std::max(1.0e-6f, oldZoom);
 
-    // 参考 FastSFM：以光标位置为锚点缩放，避免缩放时目标从鼠标下跑掉。
-    const QPointF cursor = event->position();
+    // 以光标位置为锚点缩放，避免缩放时目标从鼠标下跑掉。
     bool invertible = false;
     const QMatrix4x4 inverseView = m_view.inverted(&invertible);
     if (invertible)
@@ -211,13 +238,20 @@ void OpenGLWidgetMeshAbr::wheelEvent(QWheelEvent* event)
             const float pixelsPerUnit = (m_h * 0.5f) / (0.57735f * depth);
             const float dx = static_cast<float>(cursor.x()) - m_w * 0.5f;
             const float dy = static_cast<float>(cursor.y()) - m_h * 0.5f;
-            m_detX += (ratio - 1.0f) * dx / pixelsPerUnit;
-            m_detY -= (ratio - 1.0f) * dy / pixelsPerUnit;
+            // m_detX/m_detY 为场景在屏幕上的位移（右/上为正）
+            m_detX -= (ratio - 1.0f) * dx / pixelsPerUnit;
+            m_detY += (ratio - 1.0f) * dy / pixelsPerUnit;
         }
     }
 
     m_zoom = newZoom;
     update();
+}
+
+void OpenGLWidgetMeshAbr::wheelEvent(QWheelEvent* event)
+{
+    const float steps = event->angleDelta().y() / 120.0f;
+    applyZoom(steps, event->position());
 }
 
 
@@ -881,10 +915,10 @@ void OpenGLWidgetPly::updateMatrixAndUBO()
     mTmp *= m_viewRotation;
     mTmp.translate(-m_rotationCenter);
     mTmp.scale(m_zoom);
+    // m_detX/m_detY 为屏幕空间平移（右/上为正），在 viewInit 之后叠加。
     QMatrix4x4 pan;
-    pan.translate(-m_detX, m_detY, 0.0f);
-    mTmp = pan * mTmp;
-    m_view = m_viewInit * mTmp;
+    pan.translate(m_detX, m_detY, 0.0f);
+    m_view = pan * m_viewInit * mTmp;
     // 传递矩阵到Shader
     m_program.setUniformValue("model", m_model);
     m_program.setUniformValue("view", m_view);
@@ -1473,7 +1507,7 @@ void MyOpenGLWidgetTs::mouseMoveEvent(QMouseEvent* event)
     previewPos_ = event->pos();
     previewTimer_.start(previewDelayMs_);
     // 悬停时也要刷新面片 ID 缓冲，否则纹理预览会落在旧面片上。
-    if (!m_isPressLeft && !m_isPressRight)
+    if (!m_isPressLeft && !m_isPressRight && !m_isPressZoom)
     {
         m_pickRequested = true;
         update();
@@ -1743,10 +1777,10 @@ void MyOpenGLWidgetTs::updateMatrixAndUBO()
     mTmp *= m_viewRotation;
     mTmp.translate(-m_rotationCenter);
     mTmp.scale(m_zoom);
+    // m_detX/m_detY 为屏幕空间平移（右/上为正），在 viewInit 之后叠加。
     QMatrix4x4 pan;
-    pan.translate(-m_detX, m_detY, 0.0f);
-    mTmp = pan * mTmp;
-    m_view = m_viewInit * mTmp;
+    pan.translate(m_detX, m_detY, 0.0f);
+    m_view = pan * m_viewInit * mTmp;
 
     if (lazyFrames_)
     {
