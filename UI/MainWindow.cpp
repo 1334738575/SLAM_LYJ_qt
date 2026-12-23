@@ -293,6 +293,10 @@ namespace FASTSFM_UI
         feature_combo_->addItems({QStringLiteral("SIFT (OpenCV)"),
                                   QStringLiteral("SIFT GPU"),
                                   QStringLiteral("ORB")});
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        feature_combo_->addItems({QStringLiteral("ALIKED T16 (Vulkan)"),
+                                  QStringLiteral("ALIKED N16 (Vulkan)")});
+#endif
 #ifdef SLAM_LYJ_WITH_SIFTGPU
         feature_combo_->setCurrentIndex(1);
 #endif
@@ -321,9 +325,23 @@ namespace FASTSFM_UI
             updateMultiCameraOption();
         });
         edge_features_ = new QCheckBox(QStringLiteral("同时提取 Canny 边缘特征"), feature_group);
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        ai_max_points_ = new QSpinBox(feature_group);
+        ai_max_points_->setRange(128, 32768);
+        ai_max_points_->setSingleStep(256);
+        ai_max_points_->setValue(4096);
+        ai_max_points_->setToolTip(QStringLiteral("ALIKED 每帧最多提取的特征点数（默认 4096）。"));
+        ai_guided_ = new QCheckBox(QStringLiteral("位姿引导匹配"), feature_group);
+        ai_guided_->setChecked(true);
+        ai_guided_->setToolTip(QStringLiteral("使用先验位姿限制 ALIKED 匹配范围；关闭后执行全局双向最近邻匹配。"));
+#endif
 
         feature_form->addRow(QStringLiteral("特征后端"), feature_combo_);
         feature_form->addRow(QStringLiteral("描述子"), descriptor_combo_);
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        feature_form->addRow(QStringLiteral("ALIKED 点数"), ai_max_points_);
+        feature_form->addRow(QStringLiteral("ALIKED 匹配"), ai_guided_);
+#endif
         feature_form->addRow(QStringLiteral("相机模型"), camera_combo_);
         feature_form->addRow(QStringLiteral("序列窗口"), sequence_window_);
         feature_form->addRow(sequence_only_);
@@ -485,6 +503,10 @@ namespace FASTSFM_UI
         config.max_images = reconstruction_frames_->value();
         config.feature_backend = feature_combo_->currentIndex();
         config.descriptor_backend = descriptor_combo_->currentIndex();
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        config.aliked_max_points = ai_max_points_->value();
+        config.aliked_guided = ai_guided_->isChecked();
+#endif
         config.camera_type = camera_combo_->currentIndex();
         config.sequence_window = sequence_window_->value();
         config.multi_fish_camera = camera_mode_combo_->currentIndex();
@@ -515,11 +537,13 @@ namespace FASTSFM_UI
         if (fix_rig_ == nullptr)
             return;
         const QString dataset = datasetDir().trimmed();
+        const bool multi_fisheye = !dataset.isEmpty() &&
+            FASTSFM_UI::isMultiFisheyeDataset(dataset);
+        const bool fixed_rig = !dataset.isEmpty() &&
+            QFileInfo::exists(QDir(dataset).filePath(QStringLiteral("multi_camera_rig.txt")));
         if (fastmap_)
-            fastmap_->setEnabled(!FASTSFM_UI::isMultiFisheyeDataset(dataset));
-        const bool multi_camera = !dataset.isEmpty() &&
-            (FASTSFM_UI::isMultiFisheyeDataset(dataset) ||
-             QFileInfo::exists(QDir(dataset).filePath(QStringLiteral("multi_camera_rig.txt"))));
+            fastmap_->setEnabled(!multi_fisheye);
+        const bool multi_camera = multi_fisheye || fixed_rig;
         if (multi_camera && !optimize_rig_->isChecked() && !fix_rig_->isEnabled())
             fix_rig_->setChecked(true);
         fix_rig_->setEnabled(multi_camera && !optimize_rig_->isChecked());
@@ -531,8 +555,17 @@ namespace FASTSFM_UI
         }
         if (camera_mode_combo_ != nullptr)
         {
-            camera_mode_combo_->setEnabled(multi_camera);
-            if (!multi_camera)
+            // “相机模式”只服务于多鱼眼数据集的 cam0 / cam1 取景选择。
+            // 单目数据由数据目录自动识别，不应继续显示成“双目”。
+            camera_mode_combo_->setItemText(0, multi_fisheye
+                ? QStringLiteral("双目（cam0 + cam1）")
+                : (fixed_rig ? QStringLiteral("多相机固定 rig（自动）")
+                             : QStringLiteral("单目 / 自动（按数据目录识别）")));
+            camera_mode_combo_->setEnabled(multi_fisheye);
+            camera_mode_combo_->setToolTip(multi_fisheye
+                ? QStringLiteral("多鱼眼数据集可选双目、仅左相机或仅右相机")
+                : QStringLiteral("普通数据集按数据目录自动识别，单目数据无需选择相机模式"));
+            if (!multi_fisheye)
                 camera_mode_combo_->setCurrentIndex(0);
             image_provider_.setCameraMode(camera_mode_combo_->currentIndex());
         }
@@ -831,6 +864,10 @@ namespace FASTSFM_UI
         vocabulary_edit_->setEnabled(!running);
         feature_combo_->setEnabled(!running);
         descriptor_combo_->setEnabled(!running);
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        ai_max_points_->setEnabled(!running);
+        ai_guided_->setEnabled(!running);
+#endif
         camera_combo_->setEnabled(!running);
         reconstruction_frames_->setEnabled(!running);
         sequence_window_->setEnabled(!running);
@@ -1236,8 +1273,14 @@ namespace FASTSFM_UI
         dataset_edit_->setText(settings.value(QStringLiteral("dataset_dir")).toString());
         output_edit_->setText(settings.value(QStringLiteral("output_dir")).toString());
         vocabulary_edit_->setText(settings.value(QStringLiteral("vocabulary")).toString());
-        feature_combo_->setCurrentIndex(settings.value(QStringLiteral("feature_backend_v2"), feature_combo_->currentIndex()).toInt());
+        feature_combo_->setCurrentIndex(qBound(0,
+            settings.value(QStringLiteral("feature_backend_v2"), feature_combo_->currentIndex()).toInt(),
+            feature_combo_->count() - 1));
         descriptor_combo_->setCurrentIndex(settings.value(QStringLiteral("descriptor_backend"), 0).toInt());
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        ai_max_points_->setValue(settings.value(QStringLiteral("aliked_max_points"), 4096).toInt());
+        ai_guided_->setChecked(settings.value(QStringLiteral("aliked_guided"), true).toBool());
+#endif
         camera_combo_->setCurrentIndex(settings.value(QStringLiteral("camera_type"), 0).toInt());
         reconstruction_frames_->setValue(
             settings.value(QStringLiteral("reconstruction_frames"),
@@ -1269,6 +1312,10 @@ namespace FASTSFM_UI
         settings.setValue(QStringLiteral("vocabulary"), vocabulary_edit_->text());
         settings.setValue(QStringLiteral("feature_backend_v2"), feature_combo_->currentIndex());
         settings.setValue(QStringLiteral("descriptor_backend"), descriptor_combo_->currentIndex());
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        settings.setValue(QStringLiteral("aliked_max_points"), ai_max_points_->value());
+        settings.setValue(QStringLiteral("aliked_guided"), ai_guided_->isChecked());
+#endif
         settings.setValue(QStringLiteral("camera_type"), camera_combo_->currentIndex());
         settings.setValue(QStringLiteral("reconstruction_frames"), reconstruction_frames_->value());
         settings.setValue(QStringLiteral("sequence_window"), sequence_window_->value());

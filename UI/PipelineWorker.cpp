@@ -18,6 +18,10 @@ namespace FASTSFM_UI
             {
             case 2:
                 return FASTSFM_LYJ::FeatureBackend::Orb;
+            case 3:
+                return FASTSFM_LYJ::FeatureBackend::AlikedT16;
+            case 4:
+                return FASTSFM_LYJ::FeatureBackend::AlikedN16;
             case 1:
                 return FASTSFM_LYJ::FeatureBackend::SiftGpu;
             default:
@@ -60,6 +64,10 @@ namespace FASTSFM_UI
             options.max_images = config.max_images;
             options.feature_type = toFeatureBackend(config.feature_backend);
             options.descriptor_type = toDescriptorBackend(config.descriptor_backend);
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+            options.aliked_max_points = config.aliked_max_points;
+            options.aliked_guided = config.aliked_guided;
+#endif
             options.camera_type = toCameraType(config.camera_type);
             options.sequence_window = config.sequence_window;
             options.sequence_only = config.sequence_only;
