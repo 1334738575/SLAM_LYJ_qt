@@ -151,6 +151,9 @@ namespace FASTSFM_UI
 
         buildUi();
         loadSettings();
+        connect(feature_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, &MainWindow::updateFeatureOptions);
+        updateFeatureOptions();
         resetStageTable();
         current_dataset_dir_ = dataset_edit_->text().trimmed();
         current_output_dir_ = output_edit_->text().trimmed();
@@ -501,8 +504,8 @@ namespace FASTSFM_UI
             config.output_dir = QDir::fromNativeSeparators(QDir::current().filePath(QStringLiteral("tmp")));
         config.dbow_vocabulary = vocabulary_edit_->text().trimmed();
         config.max_images = reconstruction_frames_->value();
-        config.feature_backend = feature_combo_->currentIndex();
-        config.descriptor_backend = descriptor_combo_->currentIndex();
+        config.feature_backend = static_cast<FASTSFM_LYJ::FeatureBackend>(feature_combo_->currentIndex());
+        config.descriptor_backend = static_cast<FASTSFM_LYJ::DescriptorBackend>(descriptor_combo_->currentIndex());
 #ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
         config.aliked_max_points = ai_max_points_->value();
         config.aliked_guided = ai_guided_->isChecked();
@@ -803,10 +806,7 @@ namespace FASTSFM_UI
         progress_bar_->setRange(0, 0);
         progress_bar_->setFormat(QStringLiteral("多鱼眼重建中…"));
         updateStatusText(QStringLiteral("多鱼眼重建中…"));
-        multi_fish_worker_->start(config.dataset_dir, config.output_dir,
-                                  config.max_images, config.sequence_window,
-                                  config.multi_fish_camera,
-                                  config.multi_fish_optimize_rig);
+        multi_fish_worker_->start(config);
     }
 
     void MainWindow::onMultiFishFinished(bool ok)
@@ -856,6 +856,21 @@ namespace FASTSFM_UI
         appendLog(QStringLiteral("阶段状态已重置（产物文件不会被删除）。"));
     }
 
+    void MainWindow::updateFeatureOptions()
+    {
+        using FASTSFM_LYJ::FeatureBackend;
+        const auto backend = static_cast<FeatureBackend>(feature_combo_->currentIndex());
+        const bool sift = backend == FeatureBackend::Sift || backend == FeatureBackend::SiftGpu;
+        if (!sift)
+            descriptor_combo_->setCurrentIndex(0);
+        descriptor_combo_->setEnabled(!running_ && sift);
+#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
+        const bool aliked = backend == FeatureBackend::AlikedT16 || backend == FeatureBackend::AlikedN16;
+        ai_max_points_->setEnabled(!running_ && aliked);
+        ai_guided_->setEnabled(!running_ && aliked);
+#endif
+    }
+
     void MainWindow::setUiRunning(bool running)
     {
         running_ = running;
@@ -863,11 +878,7 @@ namespace FASTSFM_UI
         output_edit_->setEnabled(!running);
         vocabulary_edit_->setEnabled(!running);
         feature_combo_->setEnabled(!running);
-        descriptor_combo_->setEnabled(!running);
-#ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
-        ai_max_points_->setEnabled(!running);
-        ai_guided_->setEnabled(!running);
-#endif
+        updateFeatureOptions();
         camera_combo_->setEnabled(!running);
         reconstruction_frames_->setEnabled(!running);
         sequence_window_->setEnabled(!running);
@@ -1023,7 +1034,9 @@ namespace FASTSFM_UI
         switch (stage)
         {
         case 0:
-            refreshFeatures();
+            // The native fisheye pipeline publishes keypoints with the matches in stage 2.
+            if (!multi_fish_worker_->isRunning())
+                refreshFeatures();
             break;
         case 1:
             refreshPairs();

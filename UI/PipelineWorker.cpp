@@ -12,36 +12,6 @@ namespace FASTSFM_UI
 {
     namespace
     {
-        FASTSFM_LYJ::FeatureBackend toFeatureBackend(int value)
-        {
-            switch (value)
-            {
-            case 2:
-                return FASTSFM_LYJ::FeatureBackend::Orb;
-            case 3:
-                return FASTSFM_LYJ::FeatureBackend::AlikedT16;
-            case 4:
-                return FASTSFM_LYJ::FeatureBackend::AlikedN16;
-            case 1:
-                return FASTSFM_LYJ::FeatureBackend::SiftGpu;
-            default:
-                return FASTSFM_LYJ::FeatureBackend::Sift;
-            }
-        }
-
-        FASTSFM_LYJ::DescriptorBackend toDescriptorBackend(int value)
-        {
-            switch (value)
-            {
-            case 1:
-                return FASTSFM_LYJ::DescriptorBackend::Sift;
-            case 2:
-                return FASTSFM_LYJ::DescriptorBackend::Orb;
-            default:
-                return FASTSFM_LYJ::DescriptorBackend::Auto;
-            }
-        }
-
         COMMON_LYJ::CameraType toCameraType(int value)
         {
             switch (value)
@@ -62,8 +32,8 @@ namespace FASTSFM_UI
             options.output_dir = config.output_dir.toStdString();
             options.dbow_vocabulary_path = config.dbow_vocabulary.toStdString();
             options.max_images = config.max_images;
-            options.feature_type = toFeatureBackend(config.feature_backend);
-            options.descriptor_type = toDescriptorBackend(config.descriptor_backend);
+            options.feature_type = config.feature_backend;
+            options.descriptor_type = config.descriptor_backend;
 #ifdef SLAM_LYJ_WITH_VULKAN_ALIKED
             options.aliked_max_points = config.aliked_max_points;
             options.aliked_guided = config.aliked_guided;

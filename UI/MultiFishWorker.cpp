@@ -1,9 +1,12 @@
 ﻿#include "MultiFishWorker.h"
 #include "PipelineLogCapture.h"
+#include "PipelineWorker.h"
+#include "pipeline/FeatureConversion.h"
 
 #include "pipeline/MultiFishPipeline.h"
 #include "Viewer/ReconstructionViewer.h"
 
+#include <QDir>
 #include <QMetaObject>
 #include <QString>
 
@@ -41,23 +44,15 @@ namespace FASTSFM_UI
             thread_.join();
     }
 
-    void MultiFishWorker::start(const QString &dataset, const QString &output,
-                                int maxFrames, int sequenceWindow, int cameraMode,
-                                bool optimizeRigExtrinsics)
+    void MultiFishWorker::start(const PipelineRunConfig &config)
     {
         if (running_.load())
             return;
         if (thread_.joinable())
             thread_.join();
-        dataset_ = dataset;
-        output_ = output;
-        max_frames_ = maxFrames;
-        sequence_window_ = sequenceWindow;
-        camera_mode_ = cameraMode;
-        optimize_rig_ = optimizeRigExtrinsics;
         stop_requested_.store(false);
         running_.store(true);
-        thread_ = std::thread([this]() { run(); });
+        thread_ = std::thread(&MultiFishWorker::run, this, config);
     }
 
     void MultiFishWorker::requestStop()
@@ -65,16 +60,27 @@ namespace FASTSFM_UI
         stop_requested_.store(true);
     }
 
-    void MultiFishWorker::run()
+    void MultiFishWorker::run(PipelineRunConfig config)
     {
         FASTSFM_LYJ::MultiFishOptions options;
-        options.dataset_dir = dataset_.toStdString();
-        options.output_dir = output_.toStdString();
-        options.max_frames = max_frames_ > 0 ? max_frames_ : 200;
-        options.sequence_window = sequence_window_ > 0 ? sequence_window_ : 30;
-        options.camera = camera_mode_ == 1 ? "cam0" : (camera_mode_ == 2 ? "cam1" : "both");
+        options.dataset_dir = config.dataset_dir.toStdString();
+        options.output_dir = config.output_dir.toStdString();
+        options.max_frames = config.max_images;
+        if (config.max_images == 0)
+        {
+            // Each capture has one prior pose, regardless of the selected cameras.
+            const QDir poses(QDir(config.dataset_dir).filePath(QStringLiteral("Tcws")));
+            options.max_frames = static_cast<int>(
+                poses.entryList({QStringLiteral("tcw_*.txt")}, QDir::Files, QDir::NoSort).size());
+        }
+        options.sequence_window = config.sequence_window > 0 ? config.sequence_window : 30;
+        options.camera = config.multi_fish_camera == 1 ? "cam0" : (config.multi_fish_camera == 2 ? "cam1" : "both");
         options.prior_pose_init = true;
-        options.optimize_rig_extrinsics = optimize_rig_;
+        options.optimize_rig_extrinsics = config.multi_fish_optimize_rig;
+        options.feature_type = FASTSFM_LYJ::toTexFeature(config.feature_backend);
+        options.descriptor_type = FASTSFM_LYJ::toTexDescriptor(config.descriptor_backend);
+        options.aliked.max_points = config.aliked_max_points;
+        options.aliked.guided = config.aliked_guided;
 
         FASTSFM_LYJ::MultiFishCallbacks callbacks;
         int last_substage = -1;

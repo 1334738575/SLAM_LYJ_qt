@@ -113,6 +113,7 @@ namespace FASTSFM_UI
         void refreshMap(int stage_hint);
         void updateArtifactStageStatuses();
         void updateMultiCameraOption();
+        void updateFeatureOptions();
         void startMultiFishRun(const PipelineRunConfig &config);
         class MultiFishWorker *multi_fish_worker_ = nullptr;
         void loadSettings();

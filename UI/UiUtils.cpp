@@ -36,7 +36,7 @@ namespace FASTSFM_UI
         };
 
         const char *kStageDescriptions[] = {
-            u8"从数据集中提取点特征（SIFT / SIFT GPU / ORB），并写出 features.txt。",
+            u8"使用所选特征后端提取关键点和描述子。多鱼眼流程在匹配完成后显示关键点。",
             u8"根据序列窗口与可选网格投影生成候选匹配帧对，并写出 pairs.txt。",
             u8"对候选帧对执行描述子匹配、几何校验与相对位姿估计，写出 rawmatches.txt、relPose.txt 和 epipolar.txt。",
             u8"读取相对位姿，构建全局位姿图并完成 BFS 初始化，写出 globalPoses_init.txt。",

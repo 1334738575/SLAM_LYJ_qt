@@ -19,8 +19,8 @@ namespace FASTSFM_UI
         QString dbow_vocabulary;
 
         int max_images = 0;
-        int feature_backend = 1;    // 0: SIFT, 1: SIFT GPU, 2: ORB, 3: ALIKED T16, 4: ALIKED N16
-        int descriptor_backend = 0; // 0: auto, 1: SIFT, 2: ORB
+        FASTSFM_LYJ::FeatureBackend feature_backend = FASTSFM_LYJ::FeatureBackend::SiftGpu;
+        FASTSFM_LYJ::DescriptorBackend descriptor_backend = FASTSFM_LYJ::DescriptorBackend::Auto;
         int camera_type = 0;        // 0: auto, 1: pinhole, 2: fisheye
         int aliked_max_points = 4096; // ALIKED per-frame feature cap
         bool aliked_guided = true;    // use prior poses for ALIKED guided matching

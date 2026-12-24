@@ -8,7 +8,7 @@
 
 namespace FASTSFM_UI
 {
-    class MainWindow;
+    struct PipelineRunConfig;
 
     class MultiFishWorker : public QObject
     {
@@ -19,9 +19,7 @@ namespace FASTSFM_UI
         ~MultiFishWorker() override;
 
         bool isRunning() const { return running_; }
-        void start(const QString &dataset, const QString &output,
-                   int maxFrames, int sequenceWindow, int cameraMode = 0,
-                   bool optimizeRigExtrinsics = false);
+        void start(const PipelineRunConfig &config);
         void requestStop();
 
     signals:
@@ -31,16 +29,10 @@ namespace FASTSFM_UI
         void runFinished(bool ok);
 
     private:
-        void run();
+        void run(PipelineRunConfig config);
 
         std::atomic<bool> running_{false};
         std::atomic<bool> stop_requested_{false};
-        QString dataset_;
-        QString output_;
-        int max_frames_ = 0;
-        int sequence_window_ = 30;
-        int camera_mode_ = 0;
-        bool optimize_rig_ = false;
         std::thread thread_;
     };
 }
