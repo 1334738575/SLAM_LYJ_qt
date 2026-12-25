@@ -144,6 +144,7 @@ namespace FASTSFM_UI
         QSpinBox *ai_max_points_ = nullptr;
         QCheckBox *ai_guided_ = nullptr;
         QCheckBox *fast_long_tracks_ = nullptr;
+        QCheckBox *prior_pose_init_ = nullptr;
 
         QTableWidget *stage_table_ = nullptr;
         QProgressBar *progress_bar_ = nullptr;

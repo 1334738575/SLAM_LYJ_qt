@@ -75,7 +75,7 @@ namespace FASTSFM_UI
         }
         options.sequence_window = config.sequence_window > 0 ? config.sequence_window : 30;
         options.camera = config.multi_fish_camera == 1 ? "cam0" : (config.multi_fish_camera == 2 ? "cam1" : "both");
-        options.prior_pose_init = true;
+        options.prior_pose_init = config.multi_fish_prior_pose_init;
         options.optimize_rig_extrinsics = config.multi_fish_optimize_rig;
         options.feature_type = FASTSFM_LYJ::toTexFeature(config.feature_backend);
         options.descriptor_type = FASTSFM_LYJ::toTexDescriptor(config.descriptor_backend);
