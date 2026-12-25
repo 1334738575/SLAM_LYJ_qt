@@ -81,6 +81,7 @@ namespace FASTSFM_UI
         options.descriptor_type = FASTSFM_LYJ::toTexDescriptor(config.descriptor_backend);
         options.aliked.max_points = config.aliked_max_points;
         options.aliked.guided = config.aliked_guided;
+        options.fast_long_track_triangulation = config.fast_long_track_triangulation;
 
         FASTSFM_LYJ::MultiFishCallbacks callbacks;
         int last_substage = -1;

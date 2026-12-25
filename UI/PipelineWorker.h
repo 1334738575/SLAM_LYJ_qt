@@ -24,6 +24,7 @@ namespace FASTSFM_UI
         int camera_type = 0;        // 0: auto, 1: pinhole, 2: fisheye
         int aliked_max_points = 4096; // ALIKED per-frame feature cap
         bool aliked_guided = true;    // use prior poses for ALIKED guided matching
+        bool fast_long_track_triangulation = false; // approximate long-track triangulation candidates
 
         int sequence_window = 30;
         int multi_fish_camera = 0; // 0 both, 1 cam0 only, 2 cam1 only

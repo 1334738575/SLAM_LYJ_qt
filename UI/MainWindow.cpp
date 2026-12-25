@@ -338,6 +338,11 @@ namespace FASTSFM_UI
         ai_guided_->setChecked(true);
         ai_guided_->setToolTip(QStringLiteral("使用先验位姿限制 ALIKED 匹配范围；关闭后执行全局双向最近邻匹配。"));
 #endif
+        fast_long_tracks_ = new QCheckBox(QStringLiteral("长轨迹三角化加速（近似）"), feature_group);
+        fast_long_tracks_->setChecked(false);
+        fast_long_tracks_->setToolTip(
+            QStringLiteral("多鱼眼流程：轨迹观测数超过 32 时，只从按视图顺序均匀抽样的 32 个锚点中挑选三角化点对，"
+                           "由 O(n^3) 全穷举改为最多 496 个点对；短轨迹仍完整枚举。速度更快，但结果可能与完整枚举略有差异。"));
 
         feature_form->addRow(QStringLiteral("特征后端"), feature_combo_);
         feature_form->addRow(QStringLiteral("描述子"), descriptor_combo_);
@@ -352,6 +357,7 @@ namespace FASTSFM_UI
         feature_form->addRow(fix_rig_);
         feature_form->addRow(optimize_rig_);
         feature_form->addRow(edge_features_);
+        feature_form->addRow(fast_long_tracks_);
 
         // Optimisation ------------------------------------------------------------
         auto *optimization_group = new QGroupBox(QStringLiteral("优化参数"), container);
@@ -510,6 +516,7 @@ namespace FASTSFM_UI
         config.aliked_max_points = ai_max_points_->value();
         config.aliked_guided = ai_guided_->isChecked();
 #endif
+        config.fast_long_track_triangulation = fast_long_tracks_->isChecked();
         config.camera_type = camera_combo_->currentIndex();
         config.sequence_window = sequence_window_->value();
         config.multi_fish_camera = camera_mode_combo_->currentIndex();
@@ -572,6 +579,8 @@ namespace FASTSFM_UI
                 camera_mode_combo_->setCurrentIndex(0);
             image_provider_.setCameraMode(camera_mode_combo_->currentIndex());
         }
+        if (fast_long_tracks_ != nullptr)
+            fast_long_tracks_->setEnabled(!running_ && multi_fisheye);
     }
 
     void MainWindow::setOutputDir(const QString &dir)
@@ -885,6 +894,8 @@ namespace FASTSFM_UI
         sequence_only_->setEnabled(!running);
         use_mesh_->setEnabled(!running);
         edge_features_->setEnabled(!running);
+        if (fast_long_tracks_ != nullptr)
+            fast_long_tracks_->setEnabled(!running && FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
         fastmap_->setEnabled(!running && !FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
         rotation_iterations_->setEnabled(!running);
         translation_iterations_->setEnabled(!running);
@@ -1294,6 +1305,7 @@ namespace FASTSFM_UI
         ai_max_points_->setValue(settings.value(QStringLiteral("aliked_max_points"), 4096).toInt());
         ai_guided_->setChecked(settings.value(QStringLiteral("aliked_guided"), true).toBool());
 #endif
+        fast_long_tracks_->setChecked(settings.value(QStringLiteral("fast_long_track_triangulation"), false).toBool());
         camera_combo_->setCurrentIndex(settings.value(QStringLiteral("camera_type"), 0).toInt());
         reconstruction_frames_->setValue(
             settings.value(QStringLiteral("reconstruction_frames"),
@@ -1329,6 +1341,7 @@ namespace FASTSFM_UI
         settings.setValue(QStringLiteral("aliked_max_points"), ai_max_points_->value());
         settings.setValue(QStringLiteral("aliked_guided"), ai_guided_->isChecked());
 #endif
+        settings.setValue(QStringLiteral("fast_long_track_triangulation"), fast_long_tracks_->isChecked());
         settings.setValue(QStringLiteral("camera_type"), camera_combo_->currentIndex());
         settings.setValue(QStringLiteral("reconstruction_frames"), reconstruction_frames_->value());
         settings.setValue(QStringLiteral("sequence_window"), sequence_window_->value());
