@@ -1,4 +1,8 @@
 #include "WindowsMatch2D.h"
+#include "pipeline/FastSfmPipeline.h"
+
+#include <cstdio>
+#include <filesystem>
 
 namespace QT_LYJ
 {
@@ -20,157 +24,101 @@ namespace QT_LYJ
 
 	void WindowsMatch2D::loadModel(const std::string &_path)
 	{
+		std::string error;
+		std::vector<FASTSFM_LYJ::FeatureFrameRecord> features;
+		FASTSFM_LYJ::MatchFileRecord matches;
+		const bool have_stage_bins =
+			FASTSFM_LYJ::readFeatureBin(_path + "/features.bin", features, &error) &&
+			FASTSFM_LYJ::readMatchBin(_path + "/matches.bin", matches, &error);
+		if (have_stage_bins)
 		{
-			if (COMMON_LYJ::readBin2DWithComImg(_path, m_comImgs, m_dt2DP, m_dt2DL, m_dt2DE))
-				m_useComImg = true;
-			else if (!COMMON_LYJ::readBin2D(_path, m_dt2DP, m_dt2DL, m_dt2DE))
-				return;
-			// COMMON_LYJ::readBin2D(_path, m_dt2DP, m_dt2DL, m_dt2DE);
-			m_imgSize = m_dt2DP.m_allKeyPoints.size();
+			m_dt2DP = Data2DPoint{};
+			m_dt2DL = Data2DLine{};
+			m_dt2DE = Data2DEdge{};
+			m_imgSize = static_cast<int>(features.size());
+			m_dt2DP.m_allKeyPoints.resize(m_imgSize);
+			m_allImageNames.clear();
+			for (int i = 0; i < m_imgSize; ++i)
+			{
+				const FASTSFM_LYJ::FeatureFrameRecord &frame = features[static_cast<size_t>(i)];
+				const auto &keypoints = frame.keypoints;
+				auto &points = m_dt2DP.m_allKeyPoints[static_cast<size_t>(i)];
+				points.reserve(keypoints.size());
+				for (const cv::Point2f &keypoint : keypoints)
+					points.emplace_back(cvRound(keypoint.x), cvRound(keypoint.y));
+
+				// The artifact no longer embeds compressed images: resolve the
+				// dataset-relative image path stored in features.bin.
+				std::vector<std::string> candidates;
+				if (!frame.image_path.empty())
+				{
+					candidates.push_back(_path + "/" + frame.image_path);
+					candidates.push_back(_path + "/../" + frame.image_path);
+					candidates.push_back(_path + "/../../" + frame.image_path);
+				}
+				std::string image_name;
+				for (const std::string &candidate : candidates)
+				{
+					std::error_code ec;
+					if (std::filesystem::exists(candidate, ec))
+					{
+						image_name = candidate;
+						break;
+					}
+				}
+				m_allImageNames.push_back(image_name);
+			}
+			for (const auto &pair : matches.pairs)
+			{
+				const int64_t pair_id = COMMON_LYJ::imagePair2Int64(pair.id1, pair.id2);
+				auto &target = m_dt2DP.m_allPointMatches[pair_id];
+				target.reserve(pair.matches.size());
+				for (const auto &match : pair.matches)
+					target.emplace_back(match.first, match.second);
+				m_dt2DP.m_allKPImgPairs[pair.id1].emplace_back(pair.id2, pair_id);
+				if (pair.id1 == pair.id2)
+					continue;
+				// Allow navigating the same pair from either endpoint (mirrors
+				// the legacy Data2DPoint reader which stored both directions).
+				const int64_t reverse_id = COMMON_LYJ::imagePair2Int64Inv(pair.id1, pair.id2);
+				auto &reversed = m_dt2DP.m_allPointMatches[reverse_id];
+				reversed.reserve(pair.matches.size());
+				for (const auto &match : pair.matches)
+					reversed.emplace_back(match.second, match.first);
+				m_dt2DP.m_allKPImgPairs[pair.id2].emplace_back(pair.id1, reverse_id);
+			}
+			m_useComImg = false;
+			if (m_imgSize > 0 && !m_allImageNames[0].empty())
+				m_imgTmp1 = cv::imread(m_allImageNames[0]);
 		}
-
-		// if(false)
-		//{
-		//	std::string kpPath = _path + "/KeyPoints.txt";
-		//	std::ifstream kpf(kpPath);
-		//	std::string header = "";
-		//	int pointSize = 0;
-		//	int imgId = 0;
-		//	kpf >> header;
-		//	kpf >> header >> m_imgSize;
-		//	m_allKeyPoints.resize(m_imgSize);
-		//	kpf >> header;
-		//	float x, y;
-		//	for (int i = 0; i < m_imgSize; ++i) {
-		//		kpf >> imgId;
-		//		kpf >> pointSize;
-		//		m_allKeyPoints[i].resize(pointSize);
-		//		for (int j = 0; j < pointSize; ++j) {
-		//			kpf >>x >> y;
-		//			m_allKeyPoints[i][j].x = x;
-		//			m_allKeyPoints[i][j].y = y;
-		//		}
-		//	}
-		//	kpf.close();
-		// }
-		// if (false)
-		//{
-		//	std::string mPath = _path + "/Matches.txt";
-		//	std::ifstream mf(mPath);
-		//	std::string header = "";
-		//	int framePair = 0, frameId1, frameId2, matchSize = 0, mId1, mId2;
-		//	mf >> header;
-		//	mf >> header >> framePair;
-		//	mf >> header;
-		//	uint64_t pairId = 0;
-		//	for (int i = 0; i < framePair; ++i) {
-		//		mf >> frameId1 >> frameId2 >> matchSize;
-		//		pairId = imagePair2Int64(frameId1, frameId2);
-		//		m_allPointMatches[pairId].resize(matchSize);
-		//		m_allKPImgPairs[frameId1].emplace_back(frameId2, pairId);
-		//		for (int j = 0; j < matchSize; ++j) {
-		//			mf >> m_allPointMatches[pairId][j].first >> m_allPointMatches[pairId][j].second;
-		//		}
-		//	}
-		//	mf.close();
-		// }
-
-		// if (false)
-		//{
-		//	std::string klPath = _path + "/KeyLines.txt";
-		//	std::ifstream klf(klPath);
-		//	std::string header = "";
-		//	int lineSize = 0;
-		//	int imgId = 0;
-		//	klf >> header;
-		//	klf >> header >> m_imgSize;
-		//	m_allKeyLines.resize(m_imgSize);
-		//	klf >> header;
-		//	for (int i = 0; i < m_imgSize; ++i) {
-		//		klf >> imgId;
-		//		klf >> lineSize;
-		//		m_allKeyLines[i].resize(lineSize);
-		//		for (int j = 0; j < lineSize; ++j) {
-		//			klf >> m_allKeyLines[i][j][0] >> m_allKeyLines[i][j][1] >> m_allKeyLines[i][j][2] >> m_allKeyLines[i][j][3];
-		//		}
-		//	}
-		//	klf.close();
-		// }
-		// if (false)
-		//{
-		//	std::string mPath = _path + "/LineMatches.txt";
-		//	std::ifstream mf(mPath);
-		//	std::string header = "";
-		//	int framePair = 0, frameId1, frameId2, matchSize = 0, mId1, mId2;
-		//	mf >> header;
-		//	mf >> header >> framePair;
-		//	mf >> header;
-		//	uint64_t pairId = 0;
-		//	for (int i = 0; i < framePair; ++i) {
-		//		mf >> frameId1 >> frameId2 >> matchSize;
-		//		pairId = imagePair2Int64(frameId1, frameId2);
-		//		m_allLineMatches[pairId].resize(matchSize);
-		//		m_allKLImgPairs[frameId1].emplace_back(frameId2, pairId);
-		//		for (int j = 0; j < matchSize; ++j) {
-		//			mf >> m_allLineMatches[pairId][j].first >> m_allLineMatches[pairId][j].second;
-		//		}
-		//	}
-		//	mf.close();
-		// }
-
-		// if (false)
-		//{
-		//	std::string egPath = _path + "/EdgePoints.txt";
-		//	std::ifstream egf(egPath);
-		//	std::string header = "";
-		//	int edgeSize = 0;
-		//	int imgId = 0;
-		//	egf >> header;
-		//	egf >> header >> m_imgSize;
-		//	m_allEdgePoints.resize(m_imgSize);
-		//	egf >> header;
-		//	float x, y;
-		//	for (int i = 0; i < m_imgSize; ++i) {
-		//		egf >> imgId;
-		//		egf >> edgeSize;
-		//		m_allEdgePoints[i].resize(edgeSize);
-		//		for (int j = 0; j < edgeSize; ++j) {
-		//			egf >> x >> y;
-		//			m_allEdgePoints[i][j].x = x;
-		//			m_allEdgePoints[i][j].y = y;
-		//		}
-		//	}
-		//	egf.close();
-		// }
-		// if (false)
-		//{
-		//	std::string egmPath = _path + "/EdgeMatches.txt";
-		//	std::ifstream egmf(egmPath);
-		//	std::string header = "";
-		//	int framePair = 0, frameId1, frameId2, edgeMatchSize = 0, mId1, mId2;
-		//	egmf >> header;
-		//	egmf >> header >> framePair;
-		//	egmf >> header;
-		//	uint64_t pairId = 0;
-		//	for (int i = 0; i < framePair; ++i) {
-		//		egmf >> frameId1 >> frameId2 >> edgeMatchSize;
-		//		pairId = imagePair2Int64(frameId1, frameId2);
-		//		m_allEdgeMatches[pairId].resize(edgeMatchSize);
-		//		m_allEPImgPairs[frameId1].emplace_back(frameId2, pairId);
-		//		for (int j = 0; j < edgeMatchSize; ++j) {
-		//			egmf >> m_allEdgeMatches[pairId][j].first >> m_allEdgeMatches[pairId][j].second;
-		//		}
-		//	}
-		//	egmf.close();
-		// }
-
-		if (m_useComImg)
-			m_comImgs[0].decompressCVMat(m_imgTmp1);
-		else
+		else if (COMMON_LYJ::readBin2DWithComImg(_path, m_comImgs, m_dt2DP, m_dt2DL, m_dt2DE))
 		{
+			// Legacy combined artifact (features + matches + compressed images).
+			m_useComImg = true;
+			m_imgSize = m_dt2DP.m_allKeyPoints.size();
+			if (m_imgSize > 0)
+				m_comImgs[0].decompressCVMat(m_imgTmp1);
+		}
+		else if (COMMON_LYJ::readBin2D(_path, m_dt2DP, m_dt2DL, m_dt2DE))
+		{
+			m_useComImg = false;
+			m_imgSize = m_dt2DP.m_allKeyPoints.size();
 			m_imgTmp1 = cv::imread(_path + "/images/0.png");
 			for (int i = 0; i < m_imgSize; ++i)
 				m_allImageNames.push_back(_path + "/images/" + std::to_string(i) + ".png");
+		}
+		else
+		{
+			if (m_printFunc)
+				m_printFunc("failed to read features.bin / matches.bin from " + _path + ": " + error);
+			return;
+		}
+		if (m_imgTmp1.empty())
+		{
+			if (m_printFunc)
+				m_printFunc("failed to load the images for " + _path +
+							"; pass the output directory whose parent contains images/cam0 and images/cam1");
+			return;
 		}
 		m_w = m_imgTmp1.cols;
 		m_h = m_imgTmp1.rows;

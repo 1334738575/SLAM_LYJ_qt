@@ -1045,9 +1045,7 @@ namespace FASTSFM_UI
         switch (stage)
         {
         case 0:
-            // The native fisheye pipeline publishes keypoints with the matches in stage 2.
-            if (!multi_fish_worker_->isRunning())
-                refreshFeatures();
+            refreshFeatures();
             break;
         case 1:
             refreshPairs();
@@ -1075,17 +1073,25 @@ namespace FASTSFM_UI
     {
         if (current_output_dir_.isEmpty())
             return;
-        const QString features_path = QDir(current_output_dir_).filePath(QStringLiteral("features.txt"));
+        const QDir dir(current_output_dir_);
+        const QString bin_path = dir.filePath(QStringLiteral("features.bin"));
         std::vector<FASTSFM_LYJ::FeatureFrameRecord> frames;
         std::string error;
+        if (FASTSFM_LYJ::readFeatureBin(bin_path.toStdString(), frames, &error))
+        {
+            feature_view_->setFrames(frames);
+            match_view_->setFeatures(frames);
+            return;
+        }
+        // Legacy text artifacts (older outputs / other pipelines).
+        const QString features_path = dir.filePath(QStringLiteral("features.txt"));
         if (FASTSFM_LYJ::readFeatureFile(features_path.toStdString(), frames, &error))
         {
             feature_view_->setFrames(frames);
             match_view_->setFeatures(frames);
             return;
         }
-        // Fall back to the epipolar dump, which also carries keypoints.
-        const QString epipolar_path = QDir(current_output_dir_).filePath(QStringLiteral("epipolar.txt"));
+        const QString epipolar_path = dir.filePath(QStringLiteral("epipolar.txt"));
         FASTSFM_LYJ::EpipolarFileRecord epipolar;
         if (FASTSFM_LYJ::readEpipolarFile(epipolar_path.toStdString(), epipolar, &error) &&
             !epipolar.frames.empty())
@@ -1094,7 +1100,7 @@ namespace FASTSFM_UI
             match_view_->setFeatures(epipolar.frames);
             return;
         }
-        if (!QFileInfo::exists(features_path))
+        if (!QFileInfo::exists(bin_path) && !QFileInfo::exists(features_path))
         {
             feature_view_->clear();
             match_view_->setFeatures({});
@@ -1105,10 +1111,12 @@ namespace FASTSFM_UI
     {
         if (current_output_dir_.isEmpty())
             return;
-        const QString path = QDir(current_output_dir_).filePath(QStringLiteral("pairs.txt"));
+        const QDir dir(current_output_dir_);
         FASTSFM_LYJ::PairFileRecord pairs;
         std::string error;
-        if (FASTSFM_LYJ::readPairFile(path.toStdString(), pairs, &error))
+        if (FASTSFM_LYJ::readPairBin(dir.filePath(QStringLiteral("pairs.bin")).toStdString(), pairs, &error))
+            pair_matrix_view_->setPairs(pairs);
+        else if (FASTSFM_LYJ::readPairFile(dir.filePath(QStringLiteral("pairs.txt")).toStdString(), pairs, &error))
             pair_matrix_view_->setPairs(pairs);
         else
             pair_matrix_view_->clear();
@@ -1119,26 +1127,43 @@ namespace FASTSFM_UI
         if (current_output_dir_.isEmpty())
             return;
         std::string error;
-        const QString epipolar_path = QDir(current_output_dir_).filePath(QStringLiteral("epipolar.txt"));
+        const QDir dir(current_output_dir_);
         FASTSFM_LYJ::EpipolarFileRecord epipolar;
-        if (FASTSFM_LYJ::readEpipolarFile(epipolar_path.toStdString(), epipolar, &error))
+        const QString matches_path = dir.filePath(QStringLiteral("matches.bin"));
+        FASTSFM_LYJ::MatchFileRecord matches;
+        if (FASTSFM_LYJ::readMatchBin(matches_path.toStdString(), matches, &error))
         {
+            epipolar.frame_count = matches.frame_count;
+            epipolar.pairs = matches.pairs;
+            FASTSFM_LYJ::readFeatureBin(dir.filePath(QStringLiteral("features.bin")).toStdString(),
+                                        epipolar.frames, &error);
             match_view_->setEpipolar(epipolar);
             match_view_->setFeatures(epipolar.frames);
         }
         else
         {
-            match_view_->setEpipolar(FASTSFM_LYJ::EpipolarFileRecord{});
+            const QString epipolar_path = dir.filePath(QStringLiteral("epipolar.txt"));
+            if (FASTSFM_LYJ::readEpipolarFile(epipolar_path.toStdString(), epipolar, &error))
+            {
+                match_view_->setEpipolar(epipolar);
+                match_view_->setFeatures(epipolar.frames);
+            }
+            else
+            {
+                match_view_->setEpipolar(FASTSFM_LYJ::EpipolarFileRecord{});
+            }
         }
 
-        const QString raw_path = QDir(current_output_dir_).filePath(QStringLiteral("rawmatches.txt"));
+        const QString raw_path = dir.filePath(QStringLiteral("rawmatches.txt"));
         FASTSFM_LYJ::MatchFileRecord raw;
         if (FASTSFM_LYJ::readRawMatchFile(raw_path.toStdString(), raw, &error))
             match_view_->setRawMatches(raw);
         else
             match_view_->setRawMatches(FASTSFM_LYJ::MatchFileRecord{});
 
-        if (!QFileInfo::exists(epipolar_path) && !QFileInfo::exists(raw_path))
+        if (!QFileInfo::exists(matches_path) &&
+            !QFileInfo::exists(dir.filePath(QStringLiteral("epipolar.txt"))) &&
+            !QFileInfo::exists(raw_path))
             match_view_->clear();
     }
 
@@ -1159,14 +1184,13 @@ namespace FASTSFM_UI
             int stage;
             const char *file;
         } artifacts[] = {
-            {0, "features.txt"},
-            {1, "pairs.txt"},
-            {2, "epipolar.txt"},
-            {3, "globalPoses_init.txt"},
-            {4, "globalPoses_rotation.txt"},
-            {5, "globalPoses.txt"},
-            {6, "pointsBeforeOptimize.txt"},
-            {7, "pointsAfterOptimize.txt"},
+            {0, "features.bin"},
+            {1, "pairs.bin"},
+            {2, "matches.bin"},
+            {3, "poses_init.bin"},
+            {4, "poses_rotation.bin"},
+            {5, "poses_translation.bin"},
+            {7, "points_optimized.bin"},
         };
         for (const auto &artifact : artifacts)
         {
@@ -1179,6 +1203,18 @@ namespace FASTSFM_UI
                            QStringLiteral("已加载"),
                            QStringLiteral("已存在产物：") + QString::fromLatin1(artifact.file));
             stage_completed_[artifact.stage] = true;
+        }
+        // Stage 6 (triangulation) has no visualization artifact of its own;
+        // a finished global optimization implies that triangulation finished.
+        if (stage_completed_[7] && !stage_completed_[6])
+        {
+            setStageStatus(6,
+                           QStringLiteral("● 已加载"),
+                           kOkColor,
+                           QString(),
+                           QStringLiteral("已加载"),
+                           QStringLiteral("由全局优化产物推断"));
+            stage_completed_[6] = true;
         }
     }
 
@@ -1221,24 +1257,33 @@ namespace FASTSFM_UI
         }
         const QDir dir(current_output_dir_);
         int inferred_stage = -1;
-        if (QFileInfo::exists(dir.filePath(QStringLiteral("pointsAfterOptimize.txt"))) ||
+        if (QFileInfo::exists(dir.filePath(QStringLiteral("points_optimized.bin"))) ||
+            QFileInfo::exists(dir.filePath(QStringLiteral("poses_optimized.bin"))) ||
+            QFileInfo::exists(dir.filePath(QStringLiteral("pointsAfterOptimize.txt"))) ||
             QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses_triangle_optimized.txt"))))
             inferred_stage = 7;
         else if (QFileInfo::exists(dir.filePath(QStringLiteral("pointsBeforeOptimize.txt"))))
             inferred_stage = 6;
-        else if (QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses.txt"))))
+        else if (QFileInfo::exists(dir.filePath(QStringLiteral("poses_translation.bin"))) ||
+                 QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses.txt"))))
             inferred_stage = 5;
-        else if (QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses_rotation.txt"))))
+        else if (QFileInfo::exists(dir.filePath(QStringLiteral("poses_rotation.bin"))) ||
+                 QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses_rotation.txt"))))
             inferred_stage = 4;
-        else if (QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses_init.txt"))))
+        else if (QFileInfo::exists(dir.filePath(QStringLiteral("poses_init.bin"))) ||
+                 QFileInfo::exists(dir.filePath(QStringLiteral("globalPoses_init.txt"))))
             inferred_stage = 3;
         last_completed_stage_ = inferred_stage;
         refreshArtifacts();
-        const QStringList names = {QStringLiteral("features.txt"),
-                                   QStringLiteral("pairs.txt"),
+        const QStringList names = {QStringLiteral("features.bin"),
+                                   QStringLiteral("pairs.bin"),
+                                   QStringLiteral("matches.bin"),
+                                   QStringLiteral("poses_translation.bin"),
+                                   QStringLiteral("poses_optimized.bin"),
+                                   QStringLiteral("points_optimized.bin"),
+                                   QStringLiteral("features.txt"),
                                    QStringLiteral("epipolar.txt"),
                                    QStringLiteral("globalPoses.txt"),
-                                   QStringLiteral("globalPoses_triangle_optimized.txt"),
                                    QStringLiteral("pointsAfterOptimize.txt")};
         for (const QString &name : names)
         {

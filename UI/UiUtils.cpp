@@ -36,25 +36,25 @@ namespace FASTSFM_UI
         };
 
         const char *kStageDescriptions[] = {
-            u8"使用所选特征后端提取关键点和描述子。多鱼眼流程在匹配完成后显示关键点。",
-            u8"根据序列窗口与可选网格投影生成候选匹配帧对，并写出 pairs.txt。",
-            u8"对候选帧对执行描述子匹配、几何校验与相对位姿估计，写出 rawmatches.txt、relPose.txt 和 epipolar.txt。",
-            u8"读取相对位姿，构建全局位姿图并完成 BFS 初始化，写出 globalPoses_init.txt。",
-            u8"以相对旋转约束优化全局旋转，写出 globalPoses_rotation.txt。",
-            u8"以相对位移方向与先验尺度约束优化全局位移，写出 globalPoses.txt。",
-            u8"结合极线匹配与全局位姿三角化地图点，写出 pointsBeforeOptimize.txt 与 triangle_landmarks_shared.txt。",
-            u8"对地图点与相机位姿执行联合优化并剔除重投影粗差，写出 pointsAfterOptimize.txt 与 globalPoses_triangle_optimized.txt。",
+            u8"使用所选特征后端提取关键点和描述子，写出 features.bin。",
+            u8"根据序列窗口与可选网格投影生成候选匹配帧对，写出 pairs.bin。",
+            u8"对候选帧对执行描述子匹配与几何校验，写出 matches.bin。",
+            u8"读取相对位姿，构建全局位姿图并完成 BFS 初始化，写出 poses_init.bin。",
+            u8"以相对旋转约束优化全局旋转，写出 poses_rotation.bin。",
+            u8"以相对位移方向与先验尺度约束优化全局位移，写出 poses_translation.bin。",
+            u8"结合极线匹配与全局位姿三角化地图点（只在内存中，不写出可视化 dump）。",
+            u8"对地图点与相机位姿执行联合优化并剔除重投影粗差，写出 points_optimized.bin 与 poses_optimized.bin。",
         };
 
         const char *kStageOutputs[] = {
-            "features.txt",
-            "pairs.txt",
-            "features.txt / rawmatches.txt / relPose.txt / epipolar.txt",
-            "globalPoses_init.txt",
-            "globalPoses_rotation.txt",
-            "globalPoses.txt",
-            "pointsBeforeOptimize.txt / triangle_landmarks_shared.txt",
-            "pointsAfterOptimize.txt / globalPoses_triangle_optimized.txt",
+            "features.bin",
+            "pairs.bin",
+            "matches.bin",
+            "poses_init.bin",
+            "poses_rotation.bin",
+            "poses_translation.bin",
+            "无",
+            "points_optimized.bin / poses_optimized.bin",
         };
 
         const char *kSelectedStyle =

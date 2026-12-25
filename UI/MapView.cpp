@@ -45,6 +45,13 @@ namespace FASTSFM_UI
         };
         const char *kPoseSourceFiles[] = {
             "",
+            "poses_init.bin",
+            "poses_rotation.bin",
+            "poses_translation.bin",
+            "poses_optimized.bin",
+        };
+        const char *kPoseSourceFilesLegacy[] = {
+            "",
             "globalPoses_init.txt",
             "globalPoses_rotation.txt",
             "globalPoses.txt",
@@ -65,12 +72,14 @@ namespace FASTSFM_UI
         }
         const char *kPointSourceLabels[] = {
             u8"不显示",
-            u8"三角化点",
             u8"BA 优化点",
         };
         const char *kPointSourceFiles[] = {
             "",
-            "pointsBeforeOptimize.txt",
+            "points_optimized.bin",
+        };
+        const char *kPointSourceFilesLegacy[] = {
+            "",
             "pointsAfterOptimize.txt",
         };
 
@@ -781,12 +790,13 @@ namespace FASTSFM_UI
             point_index = 0;
             break;
         case 6:
+            // Triangulation has no visualization artifact of its own.
             pose_index = 3;
-            point_index = 1;
+            point_index = 0;
             break;
         case 7:
             pose_index = 4;
-            point_index = 2;
+            point_index = 1;
             break;
         case 0:
         case 1:
@@ -900,8 +910,16 @@ namespace FASTSFM_UI
             const QString path = QDir(output_dir_).filePath(file_name);
             std::vector<FASTSFM_LYJ::PoseRecord> records;
             std::string error;
-            if (!QFileInfo::exists(path) ||
-                !FASTSFM_LYJ::readPoseFile(path.toStdString(), records, &error))
+            bool loaded = QFileInfo::exists(path) &&
+                FASTSFM_LYJ::readPoseBin(path.toStdString(), records, &error);
+            if (!loaded)
+            {
+                const QString legacy_path = QDir(output_dir_).filePath(
+                    QString::fromUtf8(kPoseSourceFilesLegacy[pose_index]));
+                loaded = QFileInfo::exists(legacy_path) &&
+                    FASTSFM_LYJ::readPoseFile(legacy_path.toStdString(), records, &error);
+            }
+            if (!loaded)
             {
                 error_text = QStringLiteral("未找到 %1").arg(file_name);
                 continue;
@@ -966,12 +984,21 @@ namespace FASTSFM_UI
         }
 
         const int point_index = point_combo_->currentIndex();
-        if (point_index > 0 && point_index < 3)
+        if (point_index > 0 && point_index < 2)
         {
             const QString file_name = QString::fromUtf8(kPointSourceFiles[point_index]);
             const QString path = QDir(output_dir_).filePath(file_name);
             std::string error;
-            if (!FASTSFM_LYJ::readPointFile(path.toStdString(), points, 300000, &error))
+            bool loaded = QFileInfo::exists(path) &&
+                FASTSFM_LYJ::readPointBin(path.toStdString(), points, 300000, &error);
+            if (!loaded)
+            {
+                const QString legacy_path = QDir(output_dir_).filePath(
+                    QString::fromUtf8(kPointSourceFilesLegacy[point_index]));
+                loaded = QFileInfo::exists(legacy_path) &&
+                    FASTSFM_LYJ::readPointFile(legacy_path.toStdString(), points, 300000, &error);
+            }
+            if (!loaded)
                 points.clear();
         }
 
@@ -987,9 +1014,13 @@ namespace FASTSFM_UI
         pair_links_.clear();
         {
             FASTSFM_LYJ::PairFileRecord pair_file;
-            if (FASTSFM_LYJ::readPairFile(
+            const QString pair_bin = QDir(output_dir_).filePath(QStringLiteral("pairs.bin"));
+            const bool loaded_pairs = (QFileInfo::exists(pair_bin) &&
+                FASTSFM_LYJ::readPairBin(pair_bin.toStdString(), pair_file, nullptr)) ||
+                FASTSFM_LYJ::readPairFile(
                     QDir(output_dir_).filePath(QStringLiteral("pairs.txt")).toStdString(),
-                    pair_file, nullptr))
+                    pair_file, nullptr);
+            if (loaded_pairs)
             {
                 pair_links_.reserve(pair_file.pairs.size());
                 for (const auto &pair : pair_file.pairs)

@@ -273,7 +273,7 @@ namespace FASTSFM_UI
         source_combo_->blockSignals(true);
         const int previous = source_combo_->currentIndex();
         source_combo_->clear();
-        source_combo_->addItem(QStringLiteral("极线匹配 · epipolar.txt (%1)")
+        source_combo_->addItem(QStringLiteral("几何校验匹配 · matches.bin (%1)")
                                    .arg(epipolar_.pairs.size()));
         source_combo_->addItem(QStringLiteral("原始匹配 · rawmatches.txt (%1)")
                                    .arg(raw_matches_.pairs.size()));
