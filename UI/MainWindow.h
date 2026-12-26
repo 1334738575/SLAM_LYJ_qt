@@ -145,6 +145,7 @@ namespace FASTSFM_UI
         QCheckBox *ai_guided_ = nullptr;
         QCheckBox *fast_long_tracks_ = nullptr;
         QCheckBox *prior_pose_init_ = nullptr;
+        QCheckBox *texture_mesh_align_ = nullptr;
 
         QTableWidget *stage_table_ = nullptr;
         QProgressBar *progress_bar_ = nullptr;

@@ -26,6 +26,7 @@ namespace FASTSFM_UI
         bool aliked_guided = true;    // use prior poses for ALIKED guided matching
         bool fast_long_track_triangulation = false; // approximate long-track triangulation candidates
         bool multi_fish_prior_pose_init = false;   // use Tcws priors directly as global poses (skip relative pose optimisation)
+        bool texture_mesh_align = false;            // texture-mesh joint alignment (needs mesh + initial poses)
 
         int sequence_window = 30;
         int multi_fish_camera = 0; // 0 both, 1 cam0 only, 2 cam1 only

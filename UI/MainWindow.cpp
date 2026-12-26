@@ -348,6 +348,12 @@ namespace FASTSFM_UI
         prior_pose_init_->setToolTip(
             QStringLiteral("多鱼眼流程：开启后直接把 Tcws 先验位姿当作初始全局位姿，跳过相对旋转/相对平移优化。"
                            "关闭（默认）时从匹配得到的相对位姿估计全局位姿。"));
+        texture_mesh_align_ = new QCheckBox(QStringLiteral("在网格上对齐纹理"), feature_group);
+        texture_mesh_align_->setChecked(false);
+        texture_mesh_align_->setToolTip(
+            QStringLiteral("开启后走纹理网格联合优化：直接用 Tcws 初始位姿和网格对齐纹理来优化位姿，"
+                           "不进行匹配过滤、相对位姿估计和相对位姿优化全局位姿。"
+                           "需要数据目录里有网格（1.stl / 1.obj）和初始位姿（Tcws）。支持针孔和鱼眼。"));
 
         feature_form->addRow(QStringLiteral("特征后端"), feature_combo_);
         feature_form->addRow(QStringLiteral("描述子"), descriptor_combo_);
@@ -364,6 +370,7 @@ namespace FASTSFM_UI
         feature_form->addRow(edge_features_);
         feature_form->addRow(fast_long_tracks_);
         feature_form->addRow(prior_pose_init_);
+        feature_form->addRow(texture_mesh_align_);
 
         // Optimisation ------------------------------------------------------------
         auto *optimization_group = new QGroupBox(QStringLiteral("优化参数"), container);
@@ -524,6 +531,7 @@ namespace FASTSFM_UI
 #endif
         config.fast_long_track_triangulation = fast_long_tracks_->isChecked();
         config.multi_fish_prior_pose_init = prior_pose_init_->isChecked();
+        config.texture_mesh_align = texture_mesh_align_->isChecked();
         config.camera_type = camera_combo_->currentIndex();
         config.sequence_window = sequence_window_->value();
         config.multi_fish_camera = camera_mode_combo_->currentIndex();
@@ -590,6 +598,8 @@ namespace FASTSFM_UI
             fast_long_tracks_->setEnabled(!running_ && multi_fisheye);
         if (prior_pose_init_ != nullptr)
             prior_pose_init_->setEnabled(!running_ && multi_fisheye);
+        if (texture_mesh_align_ != nullptr)
+            texture_mesh_align_->setEnabled(!running_);
     }
 
     void MainWindow::setOutputDir(const QString &dir)
@@ -907,6 +917,8 @@ namespace FASTSFM_UI
             fast_long_tracks_->setEnabled(!running && FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
         if (prior_pose_init_ != nullptr)
             prior_pose_init_->setEnabled(!running && FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
+        if (texture_mesh_align_ != nullptr)
+            texture_mesh_align_->setEnabled(!running);
         fastmap_->setEnabled(!running && !FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
         rotation_iterations_->setEnabled(!running);
         translation_iterations_->setEnabled(!running);
@@ -1363,6 +1375,7 @@ namespace FASTSFM_UI
 #endif
         fast_long_tracks_->setChecked(settings.value(QStringLiteral("fast_long_track_triangulation"), false).toBool());
         prior_pose_init_->setChecked(settings.value(QStringLiteral("multi_fish_prior_pose_init"), false).toBool());
+        texture_mesh_align_->setChecked(settings.value(QStringLiteral("texture_mesh_align"), false).toBool());
         camera_combo_->setCurrentIndex(settings.value(QStringLiteral("camera_type"), 0).toInt());
         reconstruction_frames_->setValue(
             settings.value(QStringLiteral("reconstruction_frames"),
@@ -1400,6 +1413,7 @@ namespace FASTSFM_UI
 #endif
         settings.setValue(QStringLiteral("fast_long_track_triangulation"), fast_long_tracks_->isChecked());
         settings.setValue(QStringLiteral("multi_fish_prior_pose_init"), prior_pose_init_->isChecked());
+        settings.setValue(QStringLiteral("texture_mesh_align"), texture_mesh_align_->isChecked());
         settings.setValue(QStringLiteral("camera_type"), camera_combo_->currentIndex());
         settings.setValue(QStringLiteral("reconstruction_frames"), reconstruction_frames_->value());
         settings.setValue(QStringLiteral("sequence_window"), sequence_window_->value());
