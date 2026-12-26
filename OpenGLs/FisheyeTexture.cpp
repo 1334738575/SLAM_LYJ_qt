@@ -997,26 +997,105 @@ namespace QT_LYJ
 		}
 		std::vector<COMMON_LYJ::Pose3D> leftPoses(frames_.size());
 		std::vector<COMMON_LYJ::Pose3D> rightPoses(frames_.size());
+		auto loadPoseBinRecords = [](const std::string& path, std::map<int, COMMON_LYJ::Pose3D>& records) -> bool
+		{
+			records.clear();
+			std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
+			char magic[8] = {};
+			unsigned int version = 0;
+			int count = 0;
+			if (!input || !input.read(magic, 8) || !input.read(reinterpret_cast<char*>(&version), 4) ||
+				!input.read(reinterpret_cast<char*>(&count), 4) || count <= 0 ||
+				std::string(magic, 8) != "FSPOSE01")
+				return false;
+			for (int k = 0; k < count; ++k)
+			{
+				int id = 0;
+				double values[12] = {};
+				if (!input.read(reinterpret_cast<char*>(&id), 4) ||
+					!input.read(reinterpret_cast<char*>(values), sizeof(values)))
+					return false;
+				COMMON_LYJ::Pose3D pose;
+				Eigen::Matrix3d rotation;
+				for (int r = 0; r < 3; ++r)
+					for (int c = 0; c < 3; ++c)
+						rotation(r, c) = values[r * 3 + c];
+				pose.setR(rotation);
+				pose.sett(Eigen::Vector3d(values[9], values[10], values[11]));
+				records[id] = pose;
+			}
+			return true;
+		};
+		auto newestPoseBinIn = [](const std::string& dir) -> std::string
+		{
+			std::string best;
+			QDateTime bestTime;
+			for (const char* name : { "poses_texture_mesh.bin", "poses_optimized.bin", "poses_init.bin",
+				"poses_translation.bin", "poses_rotation.bin" })
+			{
+				const std::string candidate = joinPath(dir, name);
+				if (!fileExists(candidate))
+					continue;
+				const QDateTime modified = QFileInfo(QString::fromStdString(candidate)).lastModified();
+				if (best.empty() || modified > bestTime)
+				{
+					best = candidate;
+					bestTime = modified;
+				}
+			}
+			return best;
+		};
 		if (monocular_)
 		{
-			for (size_t index = 0; index < frames_.size(); ++index)
+			// 单目数据集也可以直接选包含 poses_*.bin 的输出目录（纹理网格联合优化 / BA 输出）。
+			bool loadedBinary = false;
+			const std::string monoBin = newestPoseBinIn(poseRoot);
+			if (!monoBin.empty())
 			{
-				const std::string path = joinPath(poseRoot, "rt_" + std::to_string(frames_[index].sourceFrame) + ".txt");
-				if (!fileExists(path))
+				std::map<int, COMMON_LYJ::Pose3D> records;
+				if (loadPoseBinRecords(monoBin, records) && !records.empty())
 				{
-					if (error)
-						*error = "位姿目录缺少文件: " + path;
-					return false;
+					bool allFound = true;
+					for (size_t index = 0; index < frames_.size(); ++index)
+					{
+						const int id = frames_[index].sourceFrame >= 0
+							? frames_[index].sourceFrame : static_cast<int>(index);
+						auto found = records.find(id);
+						if (found == records.end())
+							found = records.find(static_cast<int>(index));
+						if (found == records.end())
+						{
+							allFound = false;
+							break;
+						}
+						leftPoses[index] = found->second;
+						leftPoses[index].sett(leftPoses[index].gett() * sceneScale_);
+						rightPoses[index] = leftPoses[index];
+					}
+					loadedBinary = allFound;
 				}
-				std::string poseError;
-				if (!readPoseFile(path, leftPoses[index], &poseError))
+			}
+			if (!loadedBinary)
+			{
+				for (size_t index = 0; index < frames_.size(); ++index)
 				{
-					if (error)
-						*error = poseError;
-					return false;
+					const std::string path = joinPath(poseRoot, "rt_" + std::to_string(frames_[index].sourceFrame) + ".txt");
+					if (!fileExists(path))
+					{
+						if (error)
+							*error = "位姿目录缺少文件: " + path;
+						return false;
+					}
+					std::string poseError;
+					if (!readPoseFile(path, leftPoses[index], &poseError))
+					{
+						if (error)
+							*error = poseError;
+						return false;
+					}
+					leftPoses[index].sett(leftPoses[index].gett() * sceneScale_);
+					rightPoses[index] = leftPoses[index];
 				}
-				leftPoses[index].sett(leftPoses[index].gett() * sceneScale_);
-				rightPoses[index] = leftPoses[index];
 			}
 		}
 		else
@@ -1439,8 +1518,11 @@ namespace QT_LYJ
 			.entryList(QStringList() << "tcw_*.txt", QDir::Files).size() > 0;
 		const bool hasMonocularCamera = rootDir.entryList(
 			QStringList() << "cam_*.txt", QDir::Files).size() > 0;
+		QDir requestedPoseDir(QString::fromStdString(options.poseRoot));
+		const bool poseRootHasRt = !options.poseRoot.empty() && requestedPoseDir.exists() &&
+			requestedPoseDir.entryList(QStringList() << "rt_*.txt", QDir::Files).size() > 0;
 		const std::string resolvedPoseRoot =
-			(hasMonocularCamera && !hasTcw && !options.poseRoot.empty()) ? options.poseRoot : root;
+			(hasMonocularCamera && !hasTcw && poseRootHasRt) ? options.poseRoot : root;
 		QDir poseDir(QString::fromStdString(resolvedPoseRoot));
 		if (!poseDir.exists())
 		{
@@ -1544,7 +1626,7 @@ namespace QT_LYJ
 			}
 		}
 
-		if (!monocular_ && !options.poseRoot.empty())
+		if (!options.poseRoot.empty() && (!monocular_ || options.poseRoot != resolvedPoseRoot))
 		{
 			std::string poseError;
 			if (!reloadPoses(options.poseRoot, &poseError))

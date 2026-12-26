@@ -503,6 +503,9 @@ namespace FASTSFM_UI
             int poseEndFrame = -1;
             const QString outPath = outputDir().trimmed();
             const QDir outDir(outPath);
+            const QDir dsDirCheck(dataset);
+            const bool monocularDataset = dsDirCheck.entryList(QStringList() << QStringLiteral("cam_*.txt"), QDir::Files).size() > 0 &&
+                !QDir(dsDirCheck.filePath(QStringLiteral("Tcws"))).exists();
             if (!outPath.isEmpty() && outDir.exists()) {
                 const QStringList binaryNames = {QStringLiteral("poses_texture_mesh.bin"),
                                                  QStringLiteral("poses_optimized.bin"),
@@ -527,7 +530,7 @@ namespace FASTSFM_UI
                         if (raw.size() == 4) {
                             const int count = qFromLittleEndian<qint32>(reinterpret_cast<const uchar*>(raw.constData()));
                             if (count > 0)
-                                poseEndFrame = count / 2 - 1; // 每个视图一条记录（偶数 cam0 / 奇数 cam1）
+                                poseEndFrame = monocularDataset ? count - 1 : count / 2 - 1; // 双目每个视图一条记录（偶数 cam0 / 奇数 cam1）
                         }
                         f.close();
                     }
