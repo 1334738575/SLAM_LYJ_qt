@@ -14,8 +14,11 @@ if(SLAM_LYJ_BUILD_UI)
         Viewer/QtViewer.cpp Viewer/PointAlignViewer.cpp Viewer/ReconstructionViewer.cpp
         UI/Studio.cpp UI/MainWindow.cpp UI/UiUtils.cpp UI/FeatureView.cpp UI/MapView.cpp
         UI/MatchView.cpp UI/PairMatrixView.cpp UI/PipelineWorker.cpp UI/MultiFishWorker.cpp
-        UI/RemoteControlServer.cpp)
+        UI/RemoteControlServer.cpp
+        OpenGLs/FisheyeTexture.cpp OpenGLs/FisheyeTextureWindow.cpp
+        OpenGLs/OpenGLWidgetMesh.cpp OpenGLs/ViewerTheme.cpp)
     set_target_properties(QT_LYJ PROPERTIES AUTOMOC ON)
+    target_compile_definitions(QT_LYJ PRIVATE SHADERPATH="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
     target_compile_definitions(QT_LYJ PRIVATE SLAM_LYJ_USE_QT_VIEWER=1)
     target_link_libraries(QT_LYJ PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
         Qt${QT_VERSION_MAJOR}::OpenGL Qt${QT_VERSION_MAJOR}::Network)

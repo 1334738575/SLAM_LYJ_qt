@@ -154,6 +154,7 @@ namespace FASTSFM_UI
         QPushButton *run_all_ = nullptr;
         QPushButton *stop_button_ = nullptr;
         QPushButton *reset_button_ = nullptr;
+        QPushButton *texture_preview_ = nullptr;
 
         QTabWidget *tabs_ = nullptr;
         MapView *map_view_ = nullptr;

@@ -1,4 +1,5 @@
 ﻿#include "MainWindow.h"
+#include "OpenGLs/FisheyeTextureWindow.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -430,11 +431,14 @@ namespace FASTSFM_UI
         stop_button_ = new QPushButton(QStringLiteral("停止"), stage_group);
         stop_button_->setEnabled(false);
         reset_button_ = new QPushButton(QStringLiteral("重置阶段状态"), stage_group);
+        texture_preview_ = new QPushButton(QStringLiteral("单张贴图显示"), stage_group);
+        texture_preview_->setToolTip(QStringLiteral("打开 QT_LYJ 贴图预览窗口：用当前数据集、网格、位姿把单帧图像贴到网格上显示"));
         button_grid->addWidget(run_selected_, 0, 0);
         button_grid->addWidget(run_from_selected_, 0, 1);
         button_grid->addWidget(run_all_, 1, 0);
         button_grid->addWidget(stop_button_, 1, 1);
         button_grid->addWidget(reset_button_, 2, 0, 1, 2);
+        button_grid->addWidget(texture_preview_, 3, 0, 1, 2);
         stage_layout->addLayout(button_grid);
 
         progress_bar_ = new QProgressBar(stage_group);
@@ -460,6 +464,47 @@ namespace FASTSFM_UI
         connect(run_all_, &QPushButton::clicked, this, &MainWindow::runAllStages);
         connect(stop_button_, &QPushButton::clicked, this, &MainWindow::stopRun);
         connect(reset_button_, &QPushButton::clicked, this, &MainWindow::resetStages);
+        connect(texture_preview_, &QPushButton::clicked, this, [this]() {
+            const QString dataset = datasetDir().trimmed();
+            appendLog(QStringLiteral("[贴图预览] 数据集: %1").arg(dataset));
+            if (dataset.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("单张贴图显示"), QStringLiteral("请先选择数据目录"));
+                return;
+            }
+            const QDir dir(dataset);
+            // QT_LYJ 的贴图预览读取 PLY 网格：优先 1.ply，其次 *_mesh.ply / 其他 *.ply。
+            QString mesh = dir.filePath(QStringLiteral("1.ply"));
+            if (!QFileInfo::exists(mesh)) mesh = dir.filePath(QStringLiteral("points3D_colmap_mesh.ply"));
+            if (!QFileInfo::exists(mesh)) {
+                const QFileInfoList meshFiles = dir.entryInfoList(QStringList() << QStringLiteral("*_mesh.ply"), QDir::Files, QDir::Name);
+                if (!meshFiles.isEmpty()) mesh = meshFiles.first().absoluteFilePath();
+            }
+            if (!QFileInfo::exists(mesh)) {
+                const QFileInfoList plyFiles = dir.entryInfoList(QStringList() << QStringLiteral("*.ply"), QDir::Files, QDir::Name);
+                if (!plyFiles.isEmpty()) mesh = plyFiles.first().absoluteFilePath();
+            }
+            if (mesh.isEmpty() || !QFileInfo::exists(mesh)) {
+                QMessageBox::warning(this, QStringLiteral("单张贴图显示"),
+                                     QStringLiteral("数据目录里没有 PLY 网格文件（1.ply / *_mesh.ply）"));
+                return;
+            }
+            appendLog(QStringLiteral("[贴图预览] 网格: %1").arg(mesh));
+            QT_LYJ::FisheyeTextureOptions options;
+            options.datasetRoot = QDir::fromNativeSeparators(dataset).toStdString();
+            options.meshPath = QDir::fromNativeSeparators(mesh).toStdString();
+            options.poseSource = 0;
+            std::string error;
+            QT_LYJ::FisheyeTextureWindow* window =
+                QT_LYJ::openFisheyeTextureViewer(options, this, &error);
+            if (window == nullptr) {
+                appendLog(QStringLiteral("[贴图预览] 加载失败: %1").arg(QString::fromStdString(error)));
+                QMessageBox::critical(this, QStringLiteral("单张贴图显示"), QString::fromStdString(error));
+                return;
+            }
+            appendLog(QStringLiteral("[贴图预览] 已打开贴图预览窗口"));
+            window->setAttribute(Qt::WA_DeleteOnClose);
+            window->show();
+        });
         connect(dataset_edit_, &QLineEdit::editingFinished, this, [this]() {
             const QString dir = dataset_edit_->text().trimmed();
             current_dataset_dir_ = dir;
@@ -927,6 +972,7 @@ namespace FASTSFM_UI
         run_from_selected_->setEnabled(!running);
         run_all_->setEnabled(!running);
         reset_button_->setEnabled(!running);
+        texture_preview_->setEnabled(!running);
         stop_button_->setEnabled(running);
     }
 
