@@ -4,6 +4,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <QDir>
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 
@@ -1024,10 +1025,24 @@ namespace QT_LYJ
 			if (hasTlr_)
 				rightFromLeft = Tlr_.inverse();
 			bool loaded = false;
-			// 纹理网格联合优化输出目录里的 poses_texture_mesh.bin：
-			// 每个视图一条记录（偶数 cam0 / 奇数 cam1），左右目位姿各自独立优化。
-			const std::string binaryPoses = joinPath(poseRoot, "poses_texture_mesh.bin");
-			if (fileExists(binaryPoses))
+			// 输出目录里的位姿 bin（每个视图一条记录，偶数 cam0 / 奇数 cam1）：
+			// 取最近修改的一个（纹理网格联合优化 / BA 优化后的位姿）。
+			std::string binaryPoses;
+			QDateTime binaryPosesTime;
+			for (const char* name : { "poses_texture_mesh.bin", "poses_optimized.bin", "poses_init.bin",
+				"poses_translation.bin", "poses_rotation.bin" })
+			{
+				const std::string candidate = joinPath(poseRoot, name);
+				if (!fileExists(candidate))
+					continue;
+				const QDateTime modified = QFileInfo(QString::fromStdString(candidate)).lastModified();
+				if (binaryPoses.empty() || modified > binaryPosesTime)
+				{
+					binaryPoses = candidate;
+					binaryPosesTime = modified;
+				}
+			}
+			if (!binaryPoses.empty())
 			{
 				std::ifstream input(std::filesystem::u8path(binaryPoses), std::ios::binary);
 				char magic[8] = {};
@@ -1526,6 +1541,17 @@ namespace QT_LYJ
 					frame.leftPose = *left;
 					frame.rightPose = *right;
 				}
+			}
+		}
+
+		if (!monocular_ && !options.poseRoot.empty())
+		{
+			std::string poseError;
+			if (!reloadPoses(options.poseRoot, &poseError))
+			{
+				if (error)
+					*error = "位姿目录加载失败: " + poseError;
+				return false;
 			}
 		}
 
