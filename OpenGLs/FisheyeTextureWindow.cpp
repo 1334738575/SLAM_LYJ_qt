@@ -500,6 +500,23 @@ namespace QT_LYJ
 		cameraLabel_->setObjectName(QStringLiteral("info"));
 		panelLayout->addWidget(cameraLabel_);
 
+		QLabel* poseTitle = new QLabel(fromUtf8(u8"位姿目录"), panel);
+		poseTitle->setObjectName(QStringLiteral("sectionTitle"));
+		panelLayout->addSpacing(6);
+		panelLayout->addWidget(poseTitle);
+		poseDirLabel_ = new QLabel(panel);
+		poseDirLabel_->setObjectName(QStringLiteral("info"));
+		poseDirLabel_->setWordWrap(true);
+		poseDirLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		if (dataset_)
+			poseDirLabel_->setText(QString::fromStdString(dataset_->poseRoot()));
+		panelLayout->addWidget(poseDirLabel_);
+		QPushButton* poseDirButton = new QPushButton(fromUtf8(u8"切换位姿目录…"), panel);
+		poseDirButton->setCursor(Qt::PointingHandCursor);
+		poseDirButton->setToolTip(fromUtf8(u8"选择 rt_*.txt / tcw_*.txt / poses_texture_mesh.bin 所在目录，重新加载所有帧的位姿"));
+		panelLayout->addWidget(poseDirButton);
+		connect(poseDirButton, &QPushButton::clicked, this, &FisheyeTextureWindow::onChoosePoseDir);
+
 		QLabel* previewTitle = new QLabel(fromUtf8(u8"面片纹理"), panel);
 		previewTitle->setObjectName(QStringLiteral("sectionTitle"));
 		panelLayout->addSpacing(6);
@@ -628,6 +645,37 @@ namespace QT_LYJ
 				if (checked)
 					showCurrentCameraView();
 			});
+	}
+
+	void FisheyeTextureWindow::onChoosePoseDir()
+	{
+		if (!dataset_ || dataset_->frameCount() == 0)
+			return;
+		const QString start = QString::fromStdString(dataset_->poseRoot());
+		const QString dir = QFileDialog::getExistingDirectory(this,
+			fromUtf8(u8"选择位姿目录（rt_*.txt / tcw_*.txt / poses_texture_mesh.bin）"), start);
+		if (dir.isEmpty())
+			return;
+		QApplication::setOverrideCursor(Qt::WaitCursor);
+		std::string error;
+		const bool ok = dataset_->reloadPoses(dir.toStdString(), &error);
+		QApplication::restoreOverrideCursor();
+		if (!ok)
+		{
+			QMessageBox::critical(this, fromUtf8(u8"位姿目录加载失败"), QString::fromStdString(error));
+			return;
+		}
+		poseDirLabel_->setText(QString::fromStdString(dataset_->poseRoot()));
+		if (viewport_)
+		{
+			viewport_->makeCurrent();
+			viewport_->invalidateLazyTextures();
+			viewport_->doneCurrent();
+			if (followCameraCheck_ && followCameraCheck_->isChecked())
+				showCurrentCameraView();
+			viewport_->update();
+		}
+		updateFrameInfo();
 	}
 
 	void FisheyeTextureWindow::showCurrentCameraView()

@@ -247,6 +247,16 @@ public:
 
 	void setTexturePreviewCallback(TexturePreviewCallback callback);
 
+	/// 位姿改变后清空懒加载纹理缓存，下一次绘制按新位姿重新生成贴图。
+	void invalidateLazyTextures()
+	{
+		clearLazyTextures();
+		lazyCurrentKey_ = static_cast<size_t>(-1);
+		lazyCurrentTexture_ = 0;
+		lazyCurrentDepthTexture_ = 0;
+		update();
+	}
+
 signals:
 	void frameChanged(int frame);
 	void sideChanged(int side);

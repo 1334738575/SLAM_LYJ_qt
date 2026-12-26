@@ -76,6 +76,10 @@ namespace QT_LYJ
 
 		const std::string& meshPath() const { return meshPath_; }
 		const std::string& statusText() const { return status_; }
+		/// 切换位姿目录（rt_*.txt / tcw_*.txt / poses_texture_mesh.bin）并重新读取已加载帧的位姿。
+		bool reloadPoses(const std::string& poseRoot, std::string* error);
+		/// 当前位姿目录。
+		const std::string& poseRoot() const { return poseRoot_; }
 		const std::string& datasetName() const { return datasetName_; }
 		bool meshAligned() const { return meshAligned_; }
 
@@ -104,6 +108,7 @@ namespace QT_LYJ
 		size_t colmapImageCount_ = 0;
 		int textureSize_ = 1024;
 		std::string meshPath_;
+		std::string poseRoot_;
 		std::string datasetName_;
 		std::string status_;
 	};

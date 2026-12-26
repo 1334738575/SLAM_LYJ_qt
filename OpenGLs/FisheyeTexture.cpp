@@ -980,6 +980,172 @@ namespace QT_LYJ
 		return true;
 	}
 
+	bool FisheyeTextureDataset::reloadPoses(const std::string& poseRoot, std::string* error)
+	{
+		if (frames_.empty())
+		{
+			if (error)
+				*error = "没有已加载的帧";
+			return false;
+		}
+		if (!QDir(QString::fromStdString(poseRoot)).exists())
+		{
+			if (error)
+				*error = "位姿目录不存在: " + poseRoot;
+			return false;
+		}
+		std::vector<COMMON_LYJ::Pose3D> leftPoses(frames_.size());
+		std::vector<COMMON_LYJ::Pose3D> rightPoses(frames_.size());
+		if (monocular_)
+		{
+			for (size_t index = 0; index < frames_.size(); ++index)
+			{
+				const std::string path = joinPath(poseRoot, "rt_" + std::to_string(frames_[index].sourceFrame) + ".txt");
+				if (!fileExists(path))
+				{
+					if (error)
+						*error = "位姿目录缺少文件: " + path;
+					return false;
+				}
+				std::string poseError;
+				if (!readPoseFile(path, leftPoses[index], &poseError))
+				{
+					if (error)
+						*error = poseError;
+					return false;
+				}
+				leftPoses[index].sett(leftPoses[index].gett() * sceneScale_);
+				rightPoses[index] = leftPoses[index];
+			}
+		}
+		else
+		{
+			Eigen::Matrix4d rightFromLeft = Eigen::Matrix4d::Identity();
+			if (hasTlr_)
+				rightFromLeft = Tlr_.inverse();
+			bool loaded = false;
+			// 纹理网格联合优化输出目录里的 poses_texture_mesh.bin：
+			// 每个视图一条记录（偶数 cam0 / 奇数 cam1），左右目位姿各自独立优化。
+			const std::string binaryPoses = joinPath(poseRoot, "poses_texture_mesh.bin");
+			if (fileExists(binaryPoses))
+			{
+				std::ifstream input(std::filesystem::u8path(binaryPoses), std::ios::binary);
+				char magic[8] = {};
+				unsigned int version = 0;
+				int count = 0;
+				if (input && input.read(magic, 8) && input.read(reinterpret_cast<char*>(&version), 4) &&
+					input.read(reinterpret_cast<char*>(&count), 4) && count > 0 &&
+					std::string(magic, 8) == "FSPOSE01")
+				{
+					std::map<int, COMMON_LYJ::Pose3D> records;
+					for (int k = 0; k < count; ++k)
+					{
+						int id = 0;
+						double values[12] = {};
+						if (!input.read(reinterpret_cast<char*>(&id), 4) ||
+							!input.read(reinterpret_cast<char*>(values), sizeof(values)))
+							break;
+						COMMON_LYJ::Pose3D pose;
+						Eigen::Matrix3d rotation;
+						for (int r = 0; r < 3; ++r)
+							for (int c = 0; c < 3; ++c)
+								rotation(r, c) = values[r * 3 + c];
+						pose.setR(rotation);
+						pose.sett(Eigen::Vector3d(values[9], values[10], values[11]));
+						records[id] = pose;
+					}
+					if (static_cast<int>(records.size()) == count)
+					{
+						const bool perView = count >= static_cast<int>(frames_.size()) * 2;
+						bool allFound = true;
+						for (size_t index = 0; index < frames_.size(); ++index)
+						{
+							const int baseId = frames_[index].sourceFrame >= 0
+								? frames_[index].sourceFrame : static_cast<int>(index);
+							if (perView)
+							{
+								const auto left = records.find(baseId * 2);
+								const auto right = records.find(baseId * 2 + 1);
+								if (left == records.end() || right == records.end())
+								{
+									allFound = false;
+									break;
+								}
+								leftPoses[index] = left->second;
+								rightPoses[index] = right->second;
+							}
+							else
+							{
+								const auto left = records.find(baseId);
+								if (left == records.end())
+								{
+									allFound = false;
+									break;
+								}
+								leftPoses[index] = left->second;
+								rightPoses[index] = matrixToPose(rightFromLeft * poseToMatrix(leftPoses[index]));
+							}
+						}
+						loaded = allFound;
+					}
+				}
+			}
+			if (!loaded)
+			{
+				const int frameCount = static_cast<int>(frames_.size());
+				int rtCount = 0;
+				for (int k = 0; k < frameCount * 2; ++k)
+					if (fileExists(joinPath(poseRoot, "rt_" + std::to_string(k) + ".txt")))
+						++rtCount;
+				const bool perViewRt = rtCount >= frameCount * 2;
+				for (size_t index = 0; index < frames_.size(); ++index)
+				{
+					const int id = frames_[index].sourceFrame >= 0
+						? frames_[index].sourceFrame : static_cast<int>(index);
+					std::string poseError;
+					if (perViewRt)
+					{
+						const std::string leftPath = joinPath(poseRoot, "rt_" + std::to_string(id * 2) + ".txt");
+						const std::string rightPath = joinPath(poseRoot, "rt_" + std::to_string(id * 2 + 1) + ".txt");
+						if (!readPoseFile(leftPath, leftPoses[index], &poseError) ||
+							!readPoseFile(rightPath, rightPoses[index], &poseError))
+						{
+							if (error)
+								*error = "位姿目录缺少位姿文件: " + leftPath;
+							return false;
+						}
+						continue;
+					}
+					std::string path = joinPath(poseRoot, "tcw_" + std::to_string(id) + ".txt");
+					if (!fileExists(path))
+						path = joinPath(poseRoot, "rt_" + std::to_string(id) + ".txt");
+					if (!fileExists(path))
+						path = joinPath(poseRoot, "rt_" + std::to_string(index) + ".txt");
+					if (!fileExists(path))
+					{
+						if (error)
+							*error = "位姿目录缺少帧 " + std::to_string(id) + " 的位姿文件 (tcw_*.txt / rt_*.txt)";
+						return false;
+					}
+					if (!readPoseFile(path, leftPoses[index], &poseError))
+					{
+						if (error)
+							*error = poseError;
+						return false;
+					}
+					rightPoses[index] = matrixToPose(rightFromLeft * poseToMatrix(leftPoses[index]));
+				}
+			}
+		}
+		for (size_t index = 0; index < frames_.size(); ++index)
+		{
+			frames_[index].leftPose = leftPoses[index];
+			frames_[index].rightPose = rightPoses[index];
+		}
+		poseRoot_ = poseRoot;
+		return true;
+	}
+
 	bool FisheyeTextureDataset::loadColmapPoses(const std::string& root, std::string* error)
 	{
 		colmapPoses_.clear();
@@ -1271,6 +1437,7 @@ namespace QT_LYJ
 			QStringList() << "rt_*.txt", QDir::Files).size() > 0;
 		monocular_ = hasMonocularCamera && hasMonocularPose && !hasTcw;
 		sceneScale_ = (monocular_ && options.millimeterUnits) ? 0.001f : 1.0f;
+		poseRoot_ = monocular_ ? resolvedPoseRoot : root;
 
 		std::string camerasRoot = joinPath(root, "cams");
 		if (monocular_ || !fileExists(joinPath(camerasRoot, "cam_0.txt")))

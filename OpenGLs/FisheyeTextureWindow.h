@@ -70,6 +70,7 @@ namespace QT_LYJ
 		void onFrameSliderChanged(int value);
 		void onSideChanged(int side);
 		void onResetView();
+		void onChoosePoseDir();
 
 	private:
 		void buildUi();
@@ -82,6 +83,7 @@ namespace QT_LYJ
 		QLabel* frameLabel_ = nullptr;
 		QLabel* imageLabel_ = nullptr;
 		QLabel* cameraLabel_ = nullptr;
+		QLabel* poseDirLabel_ = nullptr;
 		QLabel* previewLabel_ = nullptr;
 		QLabel* previewInfo_ = nullptr;
 		QLabel* statusLabel_ = nullptr;
