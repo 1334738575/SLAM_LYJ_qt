@@ -356,6 +356,12 @@ namespace FASTSFM_UI
             QStringLiteral("开启后走纹理网格联合优化：直接用 Tcws 初始位姿和网格对齐纹理来优化位姿，"
                            "不进行匹配过滤、相对位姿估计和相对位姿优化全局位姿。"
                            "需要数据目录里有网格（1.stl / 1.obj）和初始位姿（Tcws）。支持针孔和鱼眼。"));
+        reuse_stage_cache_ = new QCheckBox(QStringLiteral("直接加载中间结果（避免重复提取/匹配）"), feature_group);
+        reuse_stage_cache_->setChecked(false);
+        reuse_stage_cache_->setToolTip(
+            QStringLiteral("开启后，特征提取/帧对生成/特征匹配阶段如果输出目录里已有 "
+                           "features.bin / pairs.bin / matches.bin 就直接加载，不再重新计算；"
+                           "缺失时自动回退到正常计算。目前仅用于“在网格上对齐纹理”模式。"));
 
         feature_form->addRow(QStringLiteral("特征后端"), feature_combo_);
         feature_form->addRow(QStringLiteral("描述子"), descriptor_combo_);
@@ -373,6 +379,7 @@ namespace FASTSFM_UI
         feature_form->addRow(fast_long_tracks_);
         feature_form->addRow(prior_pose_init_);
         feature_form->addRow(texture_mesh_align_);
+        feature_form->addRow(reuse_stage_cache_);
 
         // Optimisation ------------------------------------------------------------
         auto *optimization_group = new QGroupBox(QStringLiteral("优化参数"), container);
@@ -587,6 +594,7 @@ namespace FASTSFM_UI
         config.fast_long_track_triangulation = fast_long_tracks_->isChecked();
         config.multi_fish_prior_pose_init = prior_pose_init_->isChecked();
         config.texture_mesh_align = texture_mesh_align_->isChecked();
+        config.reuse_stage_cache = reuse_stage_cache_->isChecked();
         config.camera_type = camera_combo_->currentIndex();
         config.sequence_window = sequence_window_->value();
         config.multi_fish_camera = camera_mode_combo_->currentIndex();
@@ -655,6 +663,8 @@ namespace FASTSFM_UI
             prior_pose_init_->setEnabled(!running_ && multi_fisheye);
         if (texture_mesh_align_ != nullptr)
             texture_mesh_align_->setEnabled(!running_);
+        if (reuse_stage_cache_ != nullptr)
+            reuse_stage_cache_->setEnabled(!running_);
     }
 
     void MainWindow::setOutputDir(const QString &dir)
@@ -974,6 +984,8 @@ namespace FASTSFM_UI
             prior_pose_init_->setEnabled(!running && FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
         if (texture_mesh_align_ != nullptr)
             texture_mesh_align_->setEnabled(!running);
+        if (reuse_stage_cache_ != nullptr)
+            reuse_stage_cache_->setEnabled(!running);
         fastmap_->setEnabled(!running && !FASTSFM_UI::isMultiFisheyeDataset(datasetDir()));
         rotation_iterations_->setEnabled(!running);
         translation_iterations_->setEnabled(!running);
@@ -1432,6 +1444,7 @@ namespace FASTSFM_UI
         fast_long_tracks_->setChecked(settings.value(QStringLiteral("fast_long_track_triangulation"), false).toBool());
         prior_pose_init_->setChecked(settings.value(QStringLiteral("multi_fish_prior_pose_init"), false).toBool());
         texture_mesh_align_->setChecked(settings.value(QStringLiteral("texture_mesh_align"), false).toBool());
+        reuse_stage_cache_->setChecked(settings.value(QStringLiteral("reuse_stage_cache"), false).toBool());
         camera_combo_->setCurrentIndex(settings.value(QStringLiteral("camera_type"), 0).toInt());
         reconstruction_frames_->setValue(
             settings.value(QStringLiteral("reconstruction_frames"),
@@ -1470,6 +1483,7 @@ namespace FASTSFM_UI
         settings.setValue(QStringLiteral("fast_long_track_triangulation"), fast_long_tracks_->isChecked());
         settings.setValue(QStringLiteral("multi_fish_prior_pose_init"), prior_pose_init_->isChecked());
         settings.setValue(QStringLiteral("texture_mesh_align"), texture_mesh_align_->isChecked());
+        settings.setValue(QStringLiteral("reuse_stage_cache"), reuse_stage_cache_->isChecked());
         settings.setValue(QStringLiteral("camera_type"), camera_combo_->currentIndex());
         settings.setValue(QStringLiteral("reconstruction_frames"), reconstruction_frames_->value());
         settings.setValue(QStringLiteral("sequence_window"), sequence_window_->value());

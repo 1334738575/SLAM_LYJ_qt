@@ -47,6 +47,7 @@ namespace FASTSFM_UI
             options.extract_point_features = true;
             options.fastmap = config.fastmap;
             options.texture_mesh_align = config.texture_mesh_align;
+            options.reuse_stage_cache = config.reuse_stage_cache;
             options.rotation_iterations = config.rotation_iterations;
             options.translation_iterations = config.translation_iterations;
             options.ba_iterations = config.ba_iterations;
