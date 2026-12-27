@@ -499,80 +499,9 @@ namespace FASTSFM_UI
             //  2) 位姿目录（textureMeshJointOptimization_rt / Tcws 下的 rt_*.txt / tcw_*.txt）
             //  3) 都没有时用数据集自带的 Tcws / rt_*.txt
             // 输出可能只覆盖部分帧（重建时限制过帧数），这里按位姿记录数限制预览帧范围。
-            QString poseRoot;
-            int poseEndFrame = -1;
-            const QString outPath = outputDir().trimmed();
-            const QDir outDir(outPath);
-            const QDir dsDirCheck(dataset);
-            const bool monocularDataset = dsDirCheck.entryList(QStringList() << QStringLiteral("cam_*.txt"), QDir::Files).size() > 0 &&
-                !QDir(dsDirCheck.filePath(QStringLiteral("Tcws"))).exists();
-            if (!outPath.isEmpty() && outDir.exists()) {
-                const QStringList binaryNames = {QStringLiteral("poses_texture_mesh.bin"),
-                                                 QStringLiteral("poses_optimized.bin"),
-                                                 QStringLiteral("poses_init.bin"),
-                                                 QStringLiteral("poses_translation.bin"),
-                                                 QStringLiteral("poses_rotation.bin")};
-                QString bestBinary;
-                QDateTime bestTime;
-                for (const QString& name : binaryNames) {
-                    const QFileInfo fi(outDir.filePath(name));
-                    if (fi.exists() && (bestBinary.isEmpty() || fi.lastModified() > bestTime)) {
-                        bestBinary = fi.absoluteFilePath();
-                        bestTime = fi.lastModified();
-                    }
-                }
-                if (!bestBinary.isEmpty()) {
-                    poseRoot = outDir.absolutePath();
-                    QFile f(bestBinary);
-                    if (f.open(QIODevice::ReadOnly) && f.size() >= 16) {
-                        f.seek(12);
-                        const QByteArray raw = f.read(4);
-                        if (raw.size() == 4) {
-                            const int count = qFromLittleEndian<qint32>(reinterpret_cast<const uchar*>(raw.constData()));
-                            if (count > 0)
-                                poseEndFrame = monocularDataset ? count - 1 : count / 2 - 1; // 双目每个视图一条记录（偶数 cam0 / 奇数 cam1）
-                        }
-                        f.close();
-                    }
-                } else {
-                    // 数据集总帧数（用于判断 rt_*.txt 是逐帧还是逐视图）
-                    const QDir dsDir(dataset);
-                    int totalFrames = 0;
-                    const QDir cam0Dir(dsDir.filePath(QStringLiteral("images/cam0")));
-                    if (cam0Dir.exists())
-                        totalFrames = cam0Dir.entryList(QStringList() << QStringLiteral("*.jpg") << QStringLiteral("*.jpeg")
-                                                            << QStringLiteral("*.png") << QStringLiteral("*.bmp"), QDir::Files).size();
-                    if (totalFrames == 0)
-                        totalFrames = dsDir.entryList(QStringList() << QStringLiteral("cam_*.txt"), QDir::Files).size();
-                    if (totalFrames == 0)
-                        totalFrames = dsDir.entryList(QStringList() << QStringLiteral("*.jpg") << QStringLiteral("*.jpeg")
-                                                            << QStringLiteral("*.png") << QStringLiteral("*.bmp"), QDir::Files).size();
-                    for (const QString& sub : {QStringLiteral("textureMeshJointOptimization_rt"), QStringLiteral("Tcws")}) {
-                        const QDir poseDir(outDir.filePath(sub));
-                        if (!poseDir.exists())
-                            continue;
-                        const int poseCount = poseDir.entryList(QStringList() << QStringLiteral("rt_*.txt") << QStringLiteral("tcw_*.txt"), QDir::Files).size();
-                        if (poseCount == 0)
-                            continue;
-                        poseRoot = poseDir.absolutePath();
-                        int frames = poseCount;
-                        if (totalFrames > 0 && poseCount >= totalFrames * 2)
-                            frames = totalFrames;
-                        else if (totalFrames > 0 && poseCount > totalFrames)
-                            frames = totalFrames;
-                        poseEndFrame = frames - 1;
-                        break;
-                    }
-                }
-            }
-            if (!poseRoot.isEmpty()) {
-                options.poseRoot = QDir::fromNativeSeparators(poseRoot).toStdString();
-                appendLog(QStringLiteral("[贴图预览] 使用最新位姿目录: %1").arg(poseRoot));
-            } else {
-                appendLog(QStringLiteral("[贴图预览] 输出目录没有位姿产物，使用数据集自带位姿"));
-            }
-            if (poseEndFrame >= 0)
-                options.endFrame = poseEndFrame;
+            // 默认使用数据集自带的 rt_*.txt（原始先验位姿）。优化后的位姿写在
+            // output 目录，需要查看时在预览窗口里用「切换位姿目录…」选过去。
+            appendLog(QStringLiteral("[贴图预览] 使用数据集自带位姿（rt_*.txt）"));
             std::string error;
             QT_LYJ::FisheyeTextureWindow* window =
                 QT_LYJ::openFisheyeTextureViewer(options, this, &error);
