@@ -31,6 +31,7 @@ uniform float uMaxDepth;
 uniform int uCameraModel;
 
 flat out vec3 transformedNormal;
+flat out float planeD;
 out float cameraDepth;
 
 vec2 projectPoint(vec3 point)
@@ -60,8 +61,11 @@ void main()
     vec3 point = uRotation * position + uTranslation;
     cameraDepth = point.z;
     transformedNormal = uRotation * normal;
+    planeD = dot(transformedNormal, point);
     if (point.z <= 0.0) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        // Drop the whole primitive (NaN clip position), as CUDA/Vulkan do:
+        // a vertex behind the camera folds in the nonlinear fisheye projection.
+        gl_Position = vec4(uintBitsToFloat(0x7fc00000u));
         return;
     }
     vec2 uv = projectPoint(point);
@@ -74,8 +78,12 @@ void main()
 	const char* kFragmentShader = R"GLSL(
 #version 330 core
 flat in vec3 transformedNormal;
+flat in float planeD;
 in float cameraDepth;
 
+uniform vec4 uCamera;
+uniform vec4 uDistortion;
+uniform int uCameraModel;
 uniform float uNormalCosineThreshold;
 uniform float uMinDepth;
 uniform float uMaxDepth;
@@ -84,10 +92,44 @@ layout(location = 0) out vec2 result;
 
 void main()
 {
-    if (cameraDepth <= uMinDepth || cameraDepth >= uMaxDepth || transformedNormal.z >= uNormalCosineThreshold)
+    if (transformedNormal.z >= uNormalCosineThreshold)
         discard;
-    result = vec2(cameraDepth, float(gl_PrimitiveID + 1));
-    gl_FragDepth = clamp(cameraDepth / uMaxDepth, 0.0, 1.0);
+    float depth = cameraDepth;
+    if (uCameraModel == 1) {
+        // Fisheye: nonlinear projection, so the interpolated vertex depth is
+        // inaccurate.  Unproject this pixel into a camera ray and intersect
+        // the face plane, exactly like the CUDA projector:
+        //     depth = planeD / dot(n_cam, ray).
+        float xd = (gl_FragCoord.x - uCamera.z) / uCamera.x;
+        float yd = (gl_FragCoord.y - uCamera.w) / uCamera.y;
+        float r = sqrt(xd * xd + yd * yd);
+        float th = min(r, 1.57079632679);
+        if (r >= 1e-12) {
+            for (int i = 0; i < 8; ++i) {
+                float t2 = th * th;
+                float t4 = t2 * t2;
+                float t6 = t4 * t2;
+                float t8 = t4 * t4;
+                float value = th * (1.0 + uDistortion.x * t2 + uDistortion.y * t4 +
+                    uDistortion.z * t6 + uDistortion.w * t8) - r;
+                float derivative = 1.0 + 3.0 * uDistortion.x * t2 + 5.0 * uDistortion.y * t4 +
+                    7.0 * uDistortion.z * t6 + 9.0 * uDistortion.w * t8;
+                if (abs(derivative) < 1e-8)
+                    break;
+                th = clamp(th - value / derivative, 0.0, 1.57079632679);
+            }
+        }
+        float scale = r >= 1e-12 ? tan(th) / r : 1.0;
+        vec3 ray = vec3(xd * scale, yd * scale, 1.0);
+        float den = dot(transformedNormal, ray);
+        if (den == 0.0)
+            discard;
+        depth = planeD / den;
+    }
+    if (!(depth > uMinDepth) || depth >= uMaxDepth)
+        discard;
+    result = vec2(depth, float(gl_PrimitiveID + 1));
+    gl_FragDepth = clamp(depth / uMaxDepth, 0.0, 1.0);
 }
 )GLSL";
 
