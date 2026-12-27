@@ -494,14 +494,15 @@ namespace FASTSFM_UI
             options.datasetRoot = QDir::fromNativeSeparators(dataset).toStdString();
             options.meshPath = QDir::fromNativeSeparators(mesh).toStdString();
             options.poseSource = 0;
-            // 优先使用输出目录里最新一次优化/重建的位姿：
-            //  1) 位姿 bin（poses_texture_mesh / poses_optimized / ...），取最近修改的一个
-            //  2) 位姿目录（textureMeshJointOptimization_rt / Tcws 下的 rt_*.txt / tcw_*.txt）
-            //  3) 都没有时用数据集自带的 Tcws / rt_*.txt
-            // 输出可能只覆盖部分帧（重建时限制过帧数），这里按位姿记录数限制预览帧范围。
             // 默认使用数据集自带的 rt_*.txt（原始先验位姿）。优化后的位姿写在
             // output 目录，需要查看时在预览窗口里用「切换位姿目录…」选过去。
-            appendLog(QStringLiteral("[贴图预览] 使用数据集自带位姿（rt_*.txt）"));
+            // 按“重建帧数”的设置限制预览范围（0 表示全部帧）。
+            const int previewFrameLimit = reconstruction_frames_->value();
+            if (previewFrameLimit > 0)
+                options.endFrame = previewFrameLimit - 1;
+            appendLog(QStringLiteral("[贴图预览] 使用数据集自带位姿（rt_*.txt），预览帧数: %1")
+                          .arg(previewFrameLimit > 0 ? QString::number(previewFrameLimit)
+                                                     : QStringLiteral("全部")));
             std::string error;
             QT_LYJ::FisheyeTextureWindow* window =
                 QT_LYJ::openFisheyeTextureViewer(options, this, &error);
