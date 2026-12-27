@@ -115,7 +115,7 @@ namespace FASTSFM_UI
 
         QString dataset_dir_;
         QString output_dir_;
-        QCheckBox *pose_checks_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+        QCheckBox *pose_checks_[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
         QComboBox *point_combo_ = nullptr;
         QCheckBox *show_cameras_ = nullptr;
         QCheckBox *show_trajectory_ = nullptr;

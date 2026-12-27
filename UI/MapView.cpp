@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <QColor>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
@@ -42,6 +43,7 @@ namespace FASTSFM_UI
             u8"全局旋转优化",
             u8"全局位移优化",
             u8"地图点位姿全局优化",
+            u8"纹理网格联合优化（poses_texture_mesh.bin）",
         };
         const char *kPoseSourceFiles[] = {
             "",
@@ -49,6 +51,7 @@ namespace FASTSFM_UI
             "poses_rotation.bin",
             "poses_translation.bin",
             "poses_optimized.bin",
+            "poses_texture_mesh.bin",
         };
         const char *kPoseSourceFilesLegacy[] = {
             "",
@@ -56,6 +59,7 @@ namespace FASTSFM_UI
             "globalPoses_rotation.txt",
             "globalPoses.txt",
             "globalPoses_triangle_optimized.txt",
+            "",
         };
 
         QColor poseSourceColor(int group)
@@ -67,6 +71,7 @@ namespace FASTSFM_UI
             case 2: return QColor(110, 160, 245, 210);
             case 3: return QColor(255, 174, 66, 220);
             case 4: return QColor(235, 110, 120, 230);
+            case 5: return QColor(220, 130, 235, 235);
             default: return QColor(200, 200, 200, 200);
             }
         }
@@ -537,7 +542,7 @@ namespace FASTSFM_UI
 
         if (show_trajectory_ && cameras_.size() > 1)
         {
-            for (int group = 0; group < 5; ++group)
+            for (int group = 0; group < 6; ++group)
             {
                 std::vector<MapCameraPose> sorted;
                 for (const auto &camera : cameras_)
@@ -735,8 +740,8 @@ namespace FASTSFM_UI
         auto *pose_row = new QHBoxLayout();
         pose_row->setSpacing(6);
         pose_row->addWidget(new QLabel(QStringLiteral("同时显示位姿："), this));
-        const char *short_labels[5] = {u8"先验", u8"初始化", u8"旋转", u8"位移", "BA"};
-        for (int index = 0; index < 5; ++index)
+        const char *short_labels[6] = {u8"先验", u8"初始化", u8"旋转", u8"位移", "BA", u8"纹理"};
+        for (int index = 0; index < 6; ++index)
         {
             pose_checks_[index] = new QCheckBox(QString::fromUtf8(short_labels[index]), this);
             pose_checks_[index]->setToolTip(QString::fromUtf8(kPoseSourceLabels[index]));
@@ -805,13 +810,30 @@ namespace FASTSFM_UI
             pose_index = 0;
             break;
         }
+        // A texture-mesh joint run writes its poses only to
+        // poses_texture_mesh.bin; poses_optimized.bin / points_optimized.bin
+        // belong to an earlier BA run.  Prefer the texture-mesh poses when they
+        // are the newest pose artifact so the map does not show stale BA poses.
+        if ((stage >= 3 && stage <= 7) && pose_index >= 1 && pose_index <= 4)
         {
-            for (int index = 0; index < 5; ++index)
+            const QFileInfo tex_mesh_info(QDir(output_dir_).filePath(
+                QStringLiteral("poses_texture_mesh.bin")));
+            const QFileInfo selected_info(QDir(output_dir_).filePath(
+                QString::fromUtf8(kPoseSourceFiles[pose_index])));
+            if (tex_mesh_info.exists() &&
+                (!selected_info.exists() || tex_mesh_info.lastModified() >= selected_info.lastModified()))
+            {
+                pose_index = 5;
+                point_index = 0;
+            }
+        }
+        {
+            for (int index = 0; index < 6; ++index)
             {
                 const QSignalBlocker blocker(pose_checks_[index]);
                 pose_checks_[index]->setChecked(
                     index == pose_index ||
-                    (pose_index >= 3 && (index == 0 || index == 1)));
+                    (pose_index >= 3 && (index == 0 || (pose_index <= 4 && index == 1))));
             }
         }
         {
@@ -888,7 +910,7 @@ namespace FASTSFM_UI
         }
 
         QStringList selected_names;
-        for (int pose_index = 0; pose_index < 5; ++pose_index)
+        for (int pose_index = 0; pose_index < 6; ++pose_index)
         {
             if (pose_checks_[pose_index] == nullptr || !pose_checks_[pose_index]->isChecked())
                 continue;
