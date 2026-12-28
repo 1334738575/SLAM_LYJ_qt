@@ -1,6 +1,11 @@
 #include "OpenGLWidget.h"
+#ifdef __APPLE__
+#include <OpenGL/gl.h>
+#include <OpenGL/glu.h>
+#else
 #include <GL/gl.h>       // OpenGL
 #include <GL/glu.h>      // OpenGL Utility Library
+#endif
 #include <QMatrix4x4>
 #include <QPointF>
 #include <iostream>

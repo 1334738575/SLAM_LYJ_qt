@@ -19,6 +19,7 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -376,13 +377,21 @@ namespace QT_LYJ
 
 	FisheyeTextureWindow::~FisheyeTextureWindow() = default;
 
-	void FisheyeTextureWindow::reject()
+	void FisheyeTextureWindow::keyPressEvent(QKeyEvent* event)
 	{
+		if (viewport_ && viewport_->handleViewControlKey(event))
+		{
+			event->accept();
+			return;
+		}
 		// 作为独立预览窗口（无父窗口）时，Esc 不关闭窗口，避免误触退出；
 		// 从配置对话框打开时仍然允许 Esc 返回。
-		if (!parentWidget())
+		if (event->key() == Qt::Key_Escape && !parentWidget())
+		{
+			event->accept();
 			return;
-		QDialog::reject();
+		}
+		QDialog::keyPressEvent(event);
 	}
 
 	void FisheyeTextureWindow::buildUi()
@@ -474,7 +483,7 @@ namespace QT_LYJ
 		left->addWidget(viewportFrame, 1);
 
 		QLabel* hint = new QLabel(
-			fromUtf8(u8"←/→ 切帧  ·  S 切换左右目  ·  T 贴图  ·  F 网格  ·  V 点云  ·  R 重置  ·  "
+			fromUtf8(u8"←/→ 切帧  ·  W/A/S/D 移动  ·  Q/E 缩放  ·  B 切换左右目  ·  T 贴图  ·  F 网格  ·  V 点云  ·  R 重置  ·  "
 				u8"左键旋转 / Ctrl+左键·中键·右键平移 / Shift+左键拖动缩放 / 滚轮缩放  ·  悬停面片查看原图"),
 			this);
 		hint->setObjectName(QStringLiteral("info"));

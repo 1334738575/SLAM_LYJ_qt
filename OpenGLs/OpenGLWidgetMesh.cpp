@@ -1,12 +1,13 @@
 ﻿// myopenglwidget.cpp
 #include "OpenGLWidgetMesh.h"
-#include <QOpenGLFunctions_4_3_Core>
+#include <QOpenGLFunctions_3_3_Core>
 #include <common/BaseTriMesh.h>
 #include <IO/MeshIO.h>
 #include <QImage>
 #include <QPainter>
 #include <QRect>
 #include <QOpenGLContext>
+#include <QSurfaceFormat>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -15,6 +16,11 @@
 OpenGLWidgetMeshAbr::OpenGLWidgetMeshAbr(int _w, int _h, QWidget* parent)
     : m_w(_w), m_h(_h), QOpenGLWidget(parent)
 {
+    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+    format.setRenderableType(QSurfaceFormat::OpenGL);
+    format.setVersion(3, 3);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    setFormat(format);
     // 设置焦点策略：可通过鼠标/键盘获取焦点
     setFocusPolicy(Qt::StrongFocus);
     // 右键用于平移，避免触发上下文菜单打断拖动
@@ -37,18 +43,54 @@ OpenGLWidgetMeshAbr::OpenGLWidgetMeshAbr(int _w, int _h, QWidget* parent)
 }
 OpenGLWidgetMeshAbr::~OpenGLWidgetMeshAbr()
 {
-    m_vao.destroy();
-    m_vbo.destroy();
-    m_ebo.destroy();
-    if (m_fbo) delete m_fbo;
-    m_screenVAO.destroy();
-    m_screenVBO.destroy();
+    if (m_contextAboutToBeDestroyed)
+        QObject::disconnect(m_contextAboutToBeDestroyed);
+    if (context() && context()->isValid())
+    {
+        makeCurrent();
+        cleanupGL();
+        doneCurrent();
+    }
+    else
+    {
+        cleanupGL();
+    }
 }
 
 
 void OpenGLWidgetMeshAbr::initializeGL()
 {
-    initializeOpenGLFunctions();
+    m_programReady = false;
+    m_screenProgramReady = false;
+    QOpenGLContext* currentContext = QOpenGLContext::currentContext();
+    if (!currentContext)
+    {
+        std::cerr << "[QT_LYJ] initializeGL called without a current OpenGL context" << std::endl;
+        return;
+    }
+    const QSurfaceFormat contextFormat = currentContext->format();
+    if (m_contextAboutToBeDestroyed)
+        QObject::disconnect(m_contextAboutToBeDestroyed);
+    m_contextAboutToBeDestroyed = QObject::connect(currentContext, &QOpenGLContext::aboutToBeDestroyed,
+        this, [this]()
+        {
+            if (context() && context()->isValid())
+            {
+                makeCurrent();
+                cleanupGL();
+                doneCurrent();
+            }
+            else
+            {
+                cleanupGL();
+            }
+        }, Qt::DirectConnection);
+    if (!initializeOpenGLFunctions())
+    {
+        std::cerr << "[QT_LYJ] OpenGL 3.3 core functions are unavailable (context "
+            << contextFormat.majorVersion() << "." << contextFormat.minorVersion() << ")" << std::endl;
+        return;
+    }
     glEnable(GL_DEPTH_TEST); // 开启深度测试
 
     initProgram(m_vPath, m_fPath);
@@ -58,6 +100,44 @@ void OpenGLWidgetMeshAbr::initializeGL()
 
     // 初始化视图矩阵
     initMatrix();
+}
+
+void OpenGLWidgetMeshAbr::cleanupGL()
+{
+    m_programReady = false;
+    m_screenProgramReady = false;
+    m_program.reset();
+    m_screenShader.reset();
+
+    m_vao.destroy();
+    m_vbo.destroy();
+    m_ebo.destroy();
+    m_screenVAO.destroy();
+    m_screenVBO.destroy();
+    m_screenEBO.destroy();
+
+    delete m_fbo;
+    m_fbo = nullptr;
+
+    if (QOpenGLContext::currentContext())
+    {
+        if (m_outColorId)
+            glDeleteTextures(1, &m_outColorId);
+        if (m_outFaceId)
+            glDeleteTextures(1, &m_outFaceId);
+        if (m_outDepthId)
+            glDeleteTextures(1, &m_outDepthId);
+        if (m_textureID)
+            glDeleteTextures(1, &m_textureID);
+        if (m_textureIDDefault)
+            glDeleteTextures(1, &m_textureIDDefault);
+    }
+    m_outColorId = 0;
+    m_outFaceId = 0;
+    m_outDepthId = 0;
+    m_textureID = 0;
+    m_textureIDDefault = 0;
+    m_pickRequested = true;
 }
 void OpenGLWidgetMeshAbr::paintGL()
 {
@@ -69,6 +149,9 @@ void OpenGLWidgetMeshAbr::resizeGL(int w, int h)
 {
     m_w = w > 0 ? w : 1;
     m_h = h > 0 ? h : 1;
+    const qreal dpr = devicePixelRatioF();
+    m_fbWidth = std::max(1, qRound(m_w * dpr));
+    m_fbHeight = std::max(1, qRound(m_h * dpr));
     m_projection.setToIdentity();
     const float radius = std::max(m_boundsRadius, 1.0e-3f);
     m_projection.perspective(60.0f, m_w / static_cast<float>(m_h),
@@ -77,6 +160,21 @@ void OpenGLWidgetMeshAbr::resizeGL(int w, int h)
     if (!m_viewInitialized)
         fitViewToBounds();
     update();
+}
+
+QPoint OpenGLWidgetMeshAbr::framebufferPointFor(const QPoint& pos) const
+{
+    const int logicalWidth = std::max(1, m_w);
+    const int logicalHeight = std::max(1, m_h);
+    const int x = std::clamp(pos.x(), 0, logicalWidth - 1);
+    const int y = std::clamp(pos.y(), 0, logicalHeight - 1);
+    const int fbX = std::clamp(
+        static_cast<int>(std::floor((x + 0.5) * m_fbWidth / logicalWidth)),
+        0, m_fbWidth - 1);
+    const int fbTopY = std::clamp(
+        static_cast<int>(std::floor((y + 0.5) * m_fbHeight / logicalHeight)),
+        0, m_fbHeight - 1);
+    return QPoint(fbX, m_fbHeight - fbTopY - 1);
 }
 
 
@@ -175,6 +273,8 @@ void OpenGLWidgetMeshAbr::mouseReleaseEvent(QMouseEvent* event)
 }
 void OpenGLWidgetMeshAbr::keyPressEvent(QKeyEvent* event)
 {
+    if (handleViewControlKey(event))
+        return;
     switch (event->key())
     {
     case Qt::Key_V:
@@ -193,10 +293,42 @@ void OpenGLWidgetMeshAbr::keyPressEvent(QKeyEvent* event)
         initMatrix();
         break;
     default:
-        break;
+        QOpenGLWidget::keyPressEvent(event);
+        return;
     }
-    QOpenGLWidget::keyPressEvent(event);
+    event->accept();
     update();
+}
+
+bool OpenGLWidgetMeshAbr::handleViewControlKey(QKeyEvent* event)
+{
+    const float panStep = 24.0f * sceneUnitsPerPixel();
+    switch (event->key())
+    {
+    case Qt::Key_W:
+        m_detY += panStep;
+        break;
+    case Qt::Key_S:
+        m_detY -= panStep;
+        break;
+    case Qt::Key_A:
+        m_detX -= panStep;
+        break;
+    case Qt::Key_D:
+        m_detX += panStep;
+        break;
+    case Qt::Key_Q:
+        m_zoom = std::clamp(m_zoom / 1.15f, 0.03f, 30.0f);
+        break;
+    case Qt::Key_E:
+        m_zoom = std::clamp(m_zoom * 1.15f, 0.03f, 30.0f);
+        break;
+    default:
+        return false;
+    }
+    event->accept();
+    update();
+    return true;
 }
 void OpenGLWidgetMeshAbr::keyReleaseEvent(QKeyEvent* event)
 {
@@ -259,26 +391,45 @@ void OpenGLWidgetMeshAbr::initProgram(const std::string& _vertPath, const std::s
 {
     QString qvpath = QString::fromStdString(_vertPath);
     QString qfpath = QString::fromStdString(_fragPath);
+    m_programReady = false;
+    m_program = std::make_unique<QOpenGLShaderProgram>();
     // 初始化Shader
-    m_program.addShaderFromSourceFile(QOpenGLShader::Vertex, qvpath);
-    m_program.addShaderFromSourceFile(QOpenGLShader::Fragment, qfpath);
-    if (!m_program.link())
+    if (!m_program->addShaderFromSourceFile(QOpenGLShader::Vertex, qvpath))
+    {
+        std::cerr << "[QT_LYJ] vertex shader compile failed: " << _vertPath
+            << "\n" << m_program->log().toStdString() << std::endl;
+        m_program.reset();
+        return;
+    }
+    if (!m_program->addShaderFromSourceFile(QOpenGLShader::Fragment, qfpath))
+    {
+        std::cerr << "[QT_LYJ] fragment shader compile failed: " << _fragPath
+            << "\n" << m_program->log().toStdString() << std::endl;
+        m_program.reset();
+        return;
+    }
+    if (!m_program->link())
+    {
         std::cerr << "[QT_LYJ] shader link failed: " << _vertPath << " / " << _fragPath
-        << "\n" << m_program.log().toStdString() << std::endl;
-    m_program.bind();
+            << "\n" << m_program->log().toStdString() << std::endl;
+        m_program.reset();
+        return;
+    }
+    m_programReady = true;
+    m_program->bind();
 
     initVAO();
     initFBO();
 
-    m_program.release();
+    m_program->release();
 
     initJustRenderProgram();
 }
 void OpenGLWidgetMeshAbr::initFBO()
 {
     //std::cout << devicePixelRatio() << std::endl;
-    int width = m_w > 0 ? m_w : 1;
-    int height = m_h > 0 ? m_h : 1;
+    const int width = std::max(1, m_fbWidth);
+    const int height = std::max(1, m_fbHeight);
     // 销毁旧FBO和纹理
     if (m_fbo) {
         delete m_fbo;
@@ -339,6 +490,8 @@ void OpenGLWidgetMeshAbr::initFBO()
     // 解绑纹理和FBO
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    fids.assign(static_cast<size_t>(width) * static_cast<size_t>(height), UINT_MAX);
+    attch1.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
 }
 void OpenGLWidgetMeshAbr::initVAO()
 {
@@ -363,9 +516,12 @@ void OpenGLWidgetMeshAbr::initVAO()
 }
 void OpenGLWidgetMeshAbr::updateViewInit()
 {
-    int curX = m_lastPos.x();
-    int curY = m_lastPos.y();
-    uint fId = fids[(m_h - curY - 1) * m_w + curX];
+    const QPoint fbPos = framebufferPointFor(m_lastPos);
+    const size_t index = static_cast<size_t>(fbPos.y()) * static_cast<size_t>(m_fbWidth)
+        + static_cast<size_t>(fbPos.x());
+    if (index >= fids.size())
+        return;
+    uint fId = fids[index];
     if (fId == UINT_MAX)
         return;
     float fx = 0, fy = 0, fz = 0;
@@ -387,9 +543,11 @@ void OpenGLWidgetMeshAbr::updateRotationCenter(const QPoint& pos)
     if (pos.x() < 0 || pos.x() >= m_w || pos.y() < 0 || pos.y() >= m_h || !m_vertices)
         return;
 
-    if (fids.size() == static_cast<size_t>(m_w * m_h) && m_indices)
+    if (fids.size() == static_cast<size_t>(m_fbWidth) * static_cast<size_t>(m_fbHeight) && m_indices)
     {
-        const uint fId = fids[(m_h - pos.y() - 1) * m_w + pos.x()];
+        const QPoint fbPos = framebufferPointFor(pos);
+        const uint fId = fids[static_cast<size_t>(fbPos.y()) * static_cast<size_t>(m_fbWidth)
+            + static_cast<size_t>(fbPos.x())];
         if (fId != UINT_MAX && fId * 3 + 2 < static_cast<uint>(m_iSize))
         {
             QVector3D center(0.f, 0.f, 0.f);
@@ -447,17 +605,17 @@ void OpenGLWidgetMeshAbr::initMatrix()
 }
 void OpenGLWidgetMeshAbr::renderFBO()
 {
-    if (!m_fbo)
+    if (!m_fbo || !m_programReady || !m_program)
         return;
     m_fbo->bind();
-    glViewport(0, 0, m_w, m_h);
+    glViewport(0, 0, m_fbWidth, m_fbHeight);
     glDisable(GL_BLEND); //输出8UI时，必须禁用
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    m_program.bind();
+    m_program->bind();
     m_vao.bind();
     m_vbo.bind();
     m_ebo.bind();
@@ -469,8 +627,8 @@ void OpenGLWidgetMeshAbr::renderFBO()
     //读取颜色附件: 使用 glReadBuffer 指定颜色附件，然后通过 glReadPixels 读取。
     //读取深度附件 : 直接调用 glReadPixels 并指定 GL_DEPTH_COMPONENT 作为格式，从而读取深度数据。
     //保存颜色
-    int SCR_WIDTH = m_w;
-    int SCR_HEIGHT = m_h;
+    int SCR_WIDTH = m_fbWidth;
+    int SCR_HEIGHT = m_fbHeight;
 
     if (false) {
         glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -562,32 +720,34 @@ void OpenGLWidgetMeshAbr::renderFBO()
     m_vbo.release();
     m_ebo.release();
     m_vao.release();
-    m_program.release();
+    m_program->release();
     m_fbo->release();
 }
 void OpenGLWidgetMeshAbr::renderWindows()
 {
+    if (!m_screenProgramReady || !m_screenShader)
+        return;
     //glBindTexture(GL_TEXTURE_2D, 0);
     // ========== 第二步：将FBO的颜色纹理绘制到窗口（新增核心逻辑） ==========
-    glViewport(0, 0, m_w, m_h);
+    glViewport(0, 0, m_fbWidth, m_fbHeight);
     glClearColor(0.2f, 0.3f, 0.3f, 1.0f); // 窗口背景色（可选）
     glClear(GL_COLOR_BUFFER_BIT); // 清除默认帧缓冲
     glDisable(GL_DEPTH_TEST); // 绘制2D纹理无需深度测试
     // 绑定全屏着色器，绘制FBO纹理
-    m_screenShader.bind();
+    m_screenShader->bind();
     m_screenVAO.bind();
     m_screenVBO.bind();
     m_screenEBO.bind();
     // 绑定FBO的颜色纹理到纹理单元0，关联采样器
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_outColorId); // m_texColorId是FBO的颜色纹理ID
-    m_screenShader.setUniformValue("screenTexture", 0);
+    m_screenShader->setUniformValue("screenTexture", 0);
     glDrawElements(GL_TRIANGLES, GLsizei(6), GL_UNSIGNED_INT, 0);
     // 解绑全屏绘制资源
     m_screenEBO.release();
     m_screenVBO.release();
     m_screenVAO.release();
-    m_screenShader.release();
+    m_screenShader->release();
 }
 
 
@@ -630,6 +790,8 @@ void OpenGLWidgetMeshAbr::cvMat3CToQImageRGB32(const cv::Mat& mat, QImage& qimg)
 
 void OpenGLWidgetMeshAbr::initJustRenderProgram()
 {
+    m_screenProgramReady = false;
+    m_screenShader = std::make_unique<QOpenGLShaderProgram>();
     // ========== 新增：初始化全屏绘制的着色器和VAO/VBO ==========
 // 1. 编译全屏着色器（极简，仅采样纹理）
     std::string sPath = SHADERPATH;
@@ -637,12 +799,28 @@ void OpenGLWidgetMeshAbr::initJustRenderProgram()
     std::string fragPath = sPath + "/fShaderWindows.frag";
     QString qvpath = QString::fromStdString(vertPath);
     QString qfpath = QString::fromStdString(fragPath);
-    m_screenShader.addShaderFromSourceFile(QOpenGLShader::Vertex, qvpath);
-    m_screenShader.addShaderFromSourceFile(QOpenGLShader::Fragment, qfpath);
-    if (!m_screenShader.link()) {
+    if (!m_screenShader->addShaderFromSourceFile(QOpenGLShader::Vertex, qvpath))
+    {
+        std::cerr << "[QT_LYJ] screen vertex shader compile failed: " << vertPath
+            << "\n" << m_screenShader->log().toStdString() << std::endl;
+        m_screenShader.reset();
         return;
     }
-    m_screenShader.bind();
+    if (!m_screenShader->addShaderFromSourceFile(QOpenGLShader::Fragment, qfpath))
+    {
+        std::cerr << "[QT_LYJ] screen fragment shader compile failed: " << fragPath
+            << "\n" << m_screenShader->log().toStdString() << std::endl;
+        m_screenShader.reset();
+        return;
+    }
+    if (!m_screenShader->link()) {
+        std::cerr << "[QT_LYJ] screen shader link failed: " << vertPath << " / " << fragPath
+            << "\n" << m_screenShader->log().toStdString() << std::endl;
+        m_screenShader.reset();
+        return;
+    }
+    m_screenProgramReady = true;
+    m_screenShader->bind();
 
     // 2. 初始化全屏四边形VAO/VBO（覆盖整个NDC空间，无需投影矩阵）
         // 坐标          // 纹理坐标
@@ -661,11 +839,11 @@ void OpenGLWidgetMeshAbr::initJustRenderProgram()
     m_screenVBO.allocate(quadVertices, sizeof(quadVertices));
 
     // 设置顶点属性：坐标（location=0）+ 纹理坐标（location=1）
-    m_screenShader.enableAttributeArray(0);
-    m_screenShader.setAttributeBuffer(0, GL_FLOAT, 0, 2, 4 * sizeof(float));
-    m_screenShader.enableAttributeArray(1);
-    m_screenShader.setAttributeBuffer(1, GL_FLOAT, 2 * sizeof(float), 2, 4 * sizeof(float));
-    m_screenShader.setUniformValue("screenTexture", 0); // 告诉着色器采样器用单元0
+    m_screenShader->enableAttributeArray(0);
+    m_screenShader->setAttributeBuffer(0, GL_FLOAT, 0, 2, 4 * sizeof(float));
+    m_screenShader->enableAttributeArray(1);
+    m_screenShader->setAttributeBuffer(1, GL_FLOAT, 2 * sizeof(float), 2, 4 * sizeof(float));
+    m_screenShader->setUniformValue("screenTexture", 0); // 告诉着色器采样器用单元0
 
     unsigned int indices[6] = {
         0, 1, 2,
@@ -678,7 +856,7 @@ void OpenGLWidgetMeshAbr::initJustRenderProgram()
     m_screenEBO.release();
     m_screenVBO.release();
     m_screenVAO.release();
-    m_screenShader.release();
+    m_screenShader->release();
 }
 
 
@@ -899,8 +1077,8 @@ void OpenGLWidgetMeshAbr::setViewFromPose(const COMMON_LYJ::Pose3D& pose)
 void OpenGLWidgetPly::setAttribute()
 {
     // 配置顶点属性
-    m_program.enableAttributeArray(0);
-    m_program.setAttributeBuffer(0, GL_FLOAT, 0, m_pointStep, m_vtxStep * sizeof(GLfloat));
+    m_program->enableAttributeArray(0);
+    m_program->setAttributeBuffer(0, GL_FLOAT, 0, m_pointStep, m_vtxStep * sizeof(GLfloat));
 }
 void OpenGLWidgetPly::initTexture()
 {
@@ -920,9 +1098,9 @@ void OpenGLWidgetPly::updateMatrixAndUBO()
     pan.translate(m_detX, m_detY, 0.0f);
     m_view = pan * m_viewInit * mTmp;
     // 传递矩阵到Shader
-    m_program.setUniformValue("model", m_model);
-    m_program.setUniformValue("view", m_view);
-    m_program.setUniformValue("projection", m_projection);
+    m_program->setUniformValue("model", m_model);
+    m_program->setUniformValue("view", m_view);
+    m_program->setUniformValue("projection", m_projection);
 }
 void OpenGLWidgetPly::drawFBO()
 {
@@ -1190,12 +1368,12 @@ void OpenGLWidgetObj::updateHoverTexturePreview()
 void OpenGLWidgetObj::setAttribute()
 {
     // 配置顶点属性
-    m_program.enableAttributeArray(0);
-    m_program.setAttributeBuffer(0, GL_FLOAT, 0, m_pointStep, m_vtxStep * sizeof(GLfloat));
+    m_program->enableAttributeArray(0);
+    m_program->setAttributeBuffer(0, GL_FLOAT, 0, m_pointStep, m_vtxStep * sizeof(GLfloat));
     // 3. 配置VAO/VBO，添加纹理坐标属性
-    m_program.enableAttributeArray(1);
-    m_program.setAttributeBuffer(1, GL_FLOAT, m_pointStep * sizeof(GLfloat), m_uvStep, m_vtxStep * sizeof(GLfloat));
-    m_program.setUniformValue("ourTexture", 0); // 告诉着色器采样器用单元0
+    m_program->enableAttributeArray(1);
+    m_program->setAttributeBuffer(1, GL_FLOAT, m_pointStep * sizeof(GLfloat), m_uvStep, m_vtxStep * sizeof(GLfloat));
+    m_program->setUniformValue("ourTexture", 0); // 告诉着色器采样器用单元0
 }
 void OpenGLWidgetObj::initTexture()
 {
@@ -1244,6 +1422,18 @@ void MyOpenGLWidgetTs::setTexturePreviewCallback(TexturePreviewCallback callback
 }
 MyOpenGLWidgetTs::~MyOpenGLWidgetTs()
 {
+    if (m_contextAboutToBeDestroyed)
+        QObject::disconnect(m_contextAboutToBeDestroyed);
+    if (context() && context()->isValid())
+    {
+        makeCurrent();
+        cleanupGL();
+        doneCurrent();
+    }
+    else
+    {
+        cleanupGL();
+    }
 }
 
 void MyOpenGLWidgetTs::paintGL()
@@ -1313,21 +1503,44 @@ void MyOpenGLWidgetTs::clearLazyTextures()
     lazyCache_.clear();
 }
 
+void MyOpenGLWidgetTs::cleanupGL()
+{
+    depthProgram_.reset();
+    depthProgramReady_ = false;
+    if (QOpenGLContext::currentContext())
+    {
+        for (GLuint texture : textures_)
+        {
+            if (texture != 0)
+                glDeleteTextures(1, &texture);
+        }
+        clearLazyTextures();
+    }
+    textures_.clear();
+    lazyCache_.clear();
+    lazyCurrentKey_ = static_cast<size_t>(-1);
+    lazyCurrentTexture_ = 0;
+    lazyCurrentDepthTexture_ = 0;
+    OpenGLWidgetMeshAbr::cleanupGL();
+}
+
 GLuint MyOpenGLWidgetTs::renderDepthMap(const COMMON_LYJ::Pose3D& pose,
     const QT_LYJ::ProjectorCamera& camera, int width, int height)
 {
     if (m_iSize == 0 || width <= 0 || height <= 0)
         return 0;
 
-    if (!depthProgramReady_)
+    if (!depthProgramReady_ || !depthProgram_)
     {
         const QString vertexPath = QString::fromStdString(std::string(SHADERPATH) + "/vShaderDepth.vert");
         const QString fragmentPath = QString::fromStdString(std::string(SHADERPATH) + "/fShaderDepth.frag");
-        depthProgram_.addShaderFromSourceFile(QOpenGLShader::Vertex, vertexPath);
-        depthProgram_.addShaderFromSourceFile(QOpenGLShader::Fragment, fragmentPath);
-        if (!depthProgram_.link())
+        depthProgram_ = std::make_unique<QOpenGLShaderProgram>();
+        if (!depthProgram_->addShaderFromSourceFile(QOpenGLShader::Vertex, vertexPath) ||
+            !depthProgram_->addShaderFromSourceFile(QOpenGLShader::Fragment, fragmentPath) ||
+            !depthProgram_->link())
         {
-            std::cerr << "[QT_LYJ] depth program link failed: " << depthProgram_.log().toStdString() << std::endl;
+            std::cerr << "[QT_LYJ] depth program link failed: " << depthProgram_->log().toStdString() << std::endl;
+            depthProgram_.reset();
             return 0;
         }
         depthProgramReady_ = true;
@@ -1386,18 +1599,18 @@ GLuint MyOpenGLWidgetTs::renderDepthMap(const COMMON_LYJ::Pose3D& pose,
         model(row, 3) = static_cast<float>(translation(row));
     }
 
-    depthProgram_.bind();
-    depthProgram_.setUniformValue("model", model);
-    depthProgram_.setUniformValue("cameraSize", QVector2D(static_cast<float>(width), static_cast<float>(height)));
-    depthProgram_.setUniformValueArray("cameraParameters", camera.parameters.data(), 8, 1);
-    depthProgram_.setUniformValue("cameraModel",
+    depthProgram_->bind();
+    depthProgram_->setUniformValue("model", model);
+    depthProgram_->setUniformValue("cameraSize", QVector2D(static_cast<float>(width), static_cast<float>(height)));
+    depthProgram_->setUniformValueArray("cameraParameters", camera.parameters.data(), 8, 1);
+    depthProgram_->setUniformValue("cameraModel",
         camera.model == QT_LYJ::ProjectorCameraModel::Fisheye ? 1 : 0);
     m_vao.bind();
     glDrawElements(GL_TRIANGLES, GLsizei(m_iSize), GL_UNSIGNED_INT, 0);
     // renderFBO 在 updateMatrixAndUBO 之后还要继续用同一个 VAO 画主场景，
     // 这里不能 release，否则主场景会没有顶点属性。
     m_vao.bind();
-    depthProgram_.release();
+    depthProgram_->release();
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
     glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
@@ -1408,7 +1621,7 @@ GLuint MyOpenGLWidgetTs::renderDepthMap(const COMMON_LYJ::Pose3D& pose,
     glDeleteFramebuffers(1, &fbo);
     glBindTexture(GL_TEXTURE_2D, 0);
     // 后续 updateMatrixAndUBO 还要给主程序设置 uniform，恢复主程序绑定。
-    m_program.bind();
+    m_program->bind();
     return texture;
 }
 
@@ -1633,9 +1846,9 @@ void MyOpenGLWidgetTs::showFacePreview(const QImage& image, const COMMON_LYJ::Po
         return;
     }
     const auto clearPreview = [this]() { texturePreviewCallback_(QImage(), -1, QPointF(-1.0, -1.0)); };
-    const int x = std::clamp(previewPos_.x(), 0, m_w - 1);
-    const int y = std::clamp(previewPos_.y(), 0, m_h - 1);
-    const size_t fboIndex = static_cast<size_t>(m_h - y - 1) * static_cast<size_t>(m_w) + x;
+    const QPoint fbPos = framebufferPointFor(previewPos_);
+    const size_t fboIndex = static_cast<size_t>(fbPos.y()) * static_cast<size_t>(m_fbWidth)
+        + static_cast<size_t>(fbPos.x());
     if (fboIndex >= fids.size())
     {
         clearPreview();
@@ -1711,10 +1924,11 @@ void MyOpenGLWidgetTs::keyPressEvent(QKeyEvent* event)
         update();
         return;
     }
-    if (lazyFrames_ && event->key() == Qt::Key_S)
+    if (lazyFrames_ && event->key() == Qt::Key_B)
     {
         lazySide_ = lazySide_ == 0 ? 1 : 0;
         emit sideChanged(lazySide_);
+        event->accept();
         update();
         return;
     }
@@ -1736,12 +1950,12 @@ void MyOpenGLWidgetTs::keyPressEvent(QKeyEvent* event)
 void MyOpenGLWidgetTs::setAttribute()
 {
     // 配置顶点属性
-    m_program.enableAttributeArray(0);
-    m_program.setAttributeBuffer(0, GL_FLOAT, 0, m_pointStep, m_vtxStep * sizeof(GLfloat));
+    m_program->enableAttributeArray(0);
+    m_program->setAttributeBuffer(0, GL_FLOAT, 0, m_pointStep, m_vtxStep * sizeof(GLfloat));
     // 3. 配置VAO/VBO，添加纹理坐标属性
-    m_program.enableAttributeArray(1);
-    m_program.setAttributeBuffer(1, GL_FLOAT, m_pointStep * sizeof(GLfloat), m_uvStep, m_vtxStep * sizeof(GLfloat));
-    m_program.setUniformValue("ourTexture", 0); // 告诉着色器采样器用单元0, GL_TEXTURE0
+    m_program->enableAttributeArray(1);
+    m_program->setAttributeBuffer(1, GL_FLOAT, m_pointStep * sizeof(GLfloat), m_uvStep, m_vtxStep * sizeof(GLfloat));
+    m_program->setUniformValue("ourTexture", 0); // 告诉着色器采样器用单元0, GL_TEXTURE0
 }
 void MyOpenGLWidgetTs::initTexture()
 {
@@ -1835,22 +2049,22 @@ void MyOpenGLWidgetTs::updateMatrixAndUBO()
                 lazyCurrentDepthTexture_ = entry.depthTexture;
             }
         }
-        m_program.setUniformValue("model", m_model);
-        m_program.setUniformValue("view", m_view);
-        m_program.setUniformValue("projection", m_projection);
-        m_program.setUniformValue("cameraSize",
+        m_program->setUniformValue("model", m_model);
+        m_program->setUniformValue("view", m_view);
+        m_program->setUniformValue("projection", m_projection);
+        m_program->setUniformValue("cameraSize",
             QVector2D(hasFrame ? camera.width : 0, hasFrame ? camera.height : 0));
         if (hasFrame)
         {
-            m_program.setUniformValueArray("cameraParameters", camera.parameters.data(), 8, 1);
-            m_program.setUniformValue("cameraModel",
+            m_program->setUniformValueArray("cameraParameters", camera.parameters.data(), 8, 1);
+            m_program->setUniformValue("cameraModel",
                 camera.model == QT_LYJ::ProjectorCameraModel::Fisheye ? 1 : 0);
         }
         else
         {
             float zeros[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-            m_program.setUniformValueArray("cameraParameters", zeros, 8, 1);
-            m_program.setUniformValue("cameraModel", 0);
+            m_program->setUniformValueArray("cameraParameters", zeros, 8, 1);
+            m_program->setUniformValue("cameraModel", 0);
         }
         return;
     }
@@ -1879,12 +2093,12 @@ void MyOpenGLWidgetTs::updateMatrixAndUBO()
             m_vertices[i * m_vtxStep + 3] = -1;
     }
     // 传递矩阵到Shader
-    m_program.setUniformValue("model", m_model);
-    m_program.setUniformValue("view", m_view);
-    m_program.setUniformValue("projection", m_projection);
-    m_program.setUniformValue("cameraSize", QVector2D(camera.width, camera.height));
-    m_program.setUniformValueArray("cameraParameters", camera.parameters.data(), 8, 1);
-    m_program.setUniformValue("cameraModel", camera.model == QT_LYJ::ProjectorCameraModel::Fisheye ? 1 : 0);
+    m_program->setUniformValue("model", m_model);
+    m_program->setUniformValue("view", m_view);
+    m_program->setUniformValue("projection", m_projection);
+    m_program->setUniformValue("cameraSize", QVector2D(camera.width, camera.height));
+    m_program->setUniformValueArray("cameraParameters", camera.parameters.data(), 8, 1);
+    m_program->setUniformValue("cameraModel", camera.model == QT_LYJ::ProjectorCameraModel::Fisheye ? 1 : 0);
     m_vbo.write(0, m_vertices, m_vSize * sizeof(float));
 }
 void MyOpenGLWidgetTs::drawFBO()
@@ -1899,14 +2113,14 @@ void MyOpenGLWidgetTs::drawFBO()
             textureId = textures_[curId_];
     }
     glBindTexture(GL_TEXTURE_2D, textureId != 0 ? textureId : m_textureIDDefault);
-    m_program.setUniformValue("hasDepth", 0);
+    m_program->setUniformValue("hasDepth", 0);
     if (lazyFrames_ && lazyCurrentDepthTexture_ != 0 && m_iSize > 0)
     {
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, lazyCurrentDepthTexture_);
         glActiveTexture(GL_TEXTURE0);
-        m_program.setUniformValue("depthTexture", 1);
-        m_program.setUniformValue("hasDepth", 1);
+        m_program->setUniformValue("depthTexture", 1);
+        m_program->setUniformValue("hasDepth", 1);
     }
     if (m_bDrawVertices)
     {

@@ -17,6 +17,7 @@
 #include <QSizePolicy>
 #include <QSpinBox>
 #include <QStringList>
+#include <QSurfaceFormat>
 #include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -354,6 +355,20 @@ static int testOpenGL()
 }
 
 static int testOpenGLUnified(int argc, char* argv[]);
+
+static void configureOpenGLContext()
+{
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+#endif
+	QSurfaceFormat format;
+	format.setRenderableType(QSurfaceFormat::OpenGL);
+	format.setVersion(3, 3);
+	format.setProfile(QSurfaceFormat::CoreProfile);
+	format.setDepthBufferSize(24);
+	format.setStencilBufferSize(8);
+	QSurfaceFormat::setDefaultFormat(format);
+}
 
 int testQT(int argc, char* argv[])
 {
@@ -727,6 +742,7 @@ static bool showTextureProjection(const TextureProjectionConfigDialog& dialog, Q
 
 static int testOpenGLUnified(int argc, char* argv[])
 {
+	configureOpenGLContext();
 	QApplication app(argc, argv);
 	QT_LYJ::applyViewerTheme(app);
 
@@ -1242,6 +1258,7 @@ QT_LYJ_API int testTcws(int argc, char* argv[],
 	const std::vector<COMMON_LYJ::CompressedImage>& compressedImages,
 	ProjectorBackend backend)
 {
+	configureOpenGLContext();
 	QApplication app(argc, argv);
 	applyViewerTheme(app);
 	if (compressedImages.size() != Tcws.size())
@@ -1377,6 +1394,7 @@ QT_LYJ_API int testOBJ(const std::string& path)
 	int appArgc = 1;
 	char appName[] = "QT_LYJ_OBJ";
 	char* appArgv[] = { appName, nullptr };
+	configureOpenGLContext();
 	QApplication app(appArgc, appArgv);
 	OpenGLWindow* window = new OpenGLWindow(false, 1600, 1200, "OBJ texture viewer");
 	window->changeObj(expandedPoints[0].data(), expandedUVs[0].data(), image,

@@ -64,7 +64,7 @@ namespace QT_LYJ
 		MyOpenGLWidgetTs* viewport() const { return viewport_; }
 
 	protected:
-		void reject() override;
+		void keyPressEvent(QKeyEvent* event) override;
 
 	private slots:
 		void onFrameSliderChanged(int value);

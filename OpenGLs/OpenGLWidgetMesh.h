@@ -19,12 +19,13 @@
 #include <common/CommonAlgorithm.h>
 
 #include <opencv2/opencv.hpp>
-#include <QOpenGLFunctions_4_3_Core>
+#include <QOpenGLFunctions_3_3_Core>
 #include <QVector2D>
 #include <functional>
 #include <map>
+#include <memory>
 #include "QT_LYJ.h"
-class OpenGLWidgetMeshAbr : public QOpenGLWidget, protected QOpenGLFunctions_4_3_Core
+class OpenGLWidgetMeshAbr : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core
 {
     Q_OBJECT
 public:
@@ -57,6 +58,7 @@ public:
     void setDrawVertices(bool enabled) { m_bDrawVertices = enabled; }
     void setPointSize(float size) { m_pointSize = size > 0.0f ? size : 1.0f; }
     void requestPick() { m_pickRequested = true; }
+    bool handleViewControlKey(QKeyEvent* event);
 
 protected:
     void initializeGL() override;
@@ -76,6 +78,7 @@ protected:
     void initFBO();
     void initVAO();
     void initMatrix();
+    virtual void cleanupGL();
     virtual void setAttribute() = 0;
     virtual void initTexture() = 0;
     void updateViewInit();
@@ -85,6 +88,7 @@ protected:
     void renderFBO();
     virtual void drawFBO() = 0;
     void renderWindows();
+    QPoint framebufferPointFor(const QPoint& pos) const;
 
 
     void genTexture2D(QImage& _qImg, GLuint& _texId);
@@ -99,10 +103,13 @@ private:
 protected:
     int m_w = 0;
     int m_h = 0;
+    int m_fbWidth = 1;
+    int m_fbHeight = 1;
     std::string m_vPath;
     std::string m_fPath;
 
-    QOpenGLShaderProgram m_program;
+    std::unique_ptr<QOpenGLShaderProgram> m_program;
+    bool m_programReady = false;
     QOpenGLBuffer m_vbo{ QOpenGLBuffer::VertexBuffer };
     QOpenGLBuffer m_ebo{ QOpenGLBuffer::IndexBuffer };
     QOpenGLVertexArrayObject m_vao;
@@ -112,7 +119,8 @@ protected:
     GLuint m_outDepthId = 0;                            // 深度纹理ID
 
     //just render to show
-    QOpenGLShaderProgram m_screenShader; // 全屏绘制着色器
+    std::unique_ptr<QOpenGLShaderProgram> m_screenShader; // 全屏绘制着色器
+    bool m_screenProgramReady = false;
     QOpenGLVertexArrayObject m_screenVAO;            // 全屏四边形VAO
     QOpenGLBuffer m_screenVBO{ QOpenGLBuffer::VertexBuffer };                       // 全屏四边形VBO
     QOpenGLBuffer m_screenEBO{ QOpenGLBuffer::IndexBuffer };
@@ -140,6 +148,7 @@ protected:
     std::vector<unsigned int> m_indicesDefault;
     std::vector<uchar> attch1;//减少内存碎片
     std::vector<unsigned int> fids;
+    QMetaObject::Connection m_contextAboutToBeDestroyed;
 
     bool m_bDrawVertices = true;
     bool m_bDrawFaces = false;
@@ -272,6 +281,7 @@ protected:
     void initTexture() override;
     void updateMatrixAndUBO() override;
     void drawFBO()override;
+    void cleanupGL() override;
 
 private:
 	struct LazyCacheEntry
@@ -317,7 +327,7 @@ protected:
 	GLuint lazyCurrentTexture_ = 0;
 	GLuint lazyCurrentDepthTexture_ = 0;
 	bool depthProgramReady_ = false;
-	QOpenGLShaderProgram depthProgram_;
+	std::unique_ptr<QOpenGLShaderProgram> depthProgram_;
 	bool hasPendingPoseView_ = false;
 	COMMON_LYJ::Pose3D pendingPoseView_;
 };
