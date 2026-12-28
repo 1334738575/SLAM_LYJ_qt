@@ -199,9 +199,17 @@ namespace FASTSFM_UI
         source_combo_ = new QComboBox(this);
         source_combo_->setMinimumWidth(210);
         auto *pair_label = new QLabel(QStringLiteral("帧对"), this);
-        pair_combo_ = new QComboBox(this);
-        pair_combo_->setMinimumWidth(250);
-        pair_combo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        // Two frame-number inputs instead of a long pair combo box: type or
+        // spin any frame ids, the matching record is looked up in both orders.
+        frame1_spin_ = new QSpinBox(this);
+        frame1_spin_->setRange(0, 0);
+        frame1_spin_->setFixedWidth(84);
+        frame1_spin_->setToolTip(QStringLiteral("第 1 个帧号（左侧图像）"));
+        auto *pair_sep = new QLabel(QStringLiteral("↔"), this);
+        frame2_spin_ = new QSpinBox(this);
+        frame2_spin_->setRange(0, 0);
+        frame2_spin_->setFixedWidth(84);
+        frame2_spin_->setToolTip(QStringLiteral("第 2 个帧号（右侧图像）"));
         auto *lines_label = new QLabel(QStringLiteral("最多连线"), this);
         max_lines_ = new QSpinBox(this);
         max_lines_->setRange(50, 10000);
@@ -214,7 +222,9 @@ namespace FASTSFM_UI
         toolbar->addWidget(source_label);
         toolbar->addWidget(source_combo_);
         toolbar->addWidget(pair_label);
-        toolbar->addWidget(pair_combo_);
+        toolbar->addWidget(frame1_spin_);
+        toolbar->addWidget(pair_sep);
+        toolbar->addWidget(frame2_spin_);
         toolbar->addWidget(lines_label);
         toolbar->addWidget(max_lines_);
         toolbar->addStretch(1);
@@ -226,8 +236,10 @@ namespace FASTSFM_UI
 
         connect(source_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, &MatchView::onSourceChanged);
-        connect(pair_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-                this, &MatchView::onPairIndexChanged);
+        connect(frame1_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+                this, &MatchView::onFrameSpinChanged);
+        connect(frame2_spin_, QOverload<int>::of(&QSpinBox::valueChanged),
+                this, &MatchView::onFrameSpinChanged);
         connect(max_lines_, QOverload<int>::of(&QSpinBox::valueChanged),
                 this, &MatchView::onMaxLinesChanged);
 
@@ -302,20 +314,26 @@ namespace FASTSFM_UI
     void MatchView::rebuildPairCombo()
     {
         const auto &pairs = currentPairs();
-        pair_combo_->blockSignals(true);
-        pair_combo_->clear();
-        for (size_t i = 0; i < pairs.size(); ++i)
+        int frame_count = 0;
+        for (const auto &frame : features_)
+            frame_count = std::max(frame_count, frame.id + 1);
+        for (const auto &frame : epipolar_.frames)
+            frame_count = std::max(frame_count, frame.id + 1);
+        for (const auto &pair : pairs)
+            frame_count = std::max(frame_count, std::max(pair.id1, pair.id2) + 1);
         {
-            pair_combo_->addItem(QString::fromUtf8(u8"%1 ↔ %2   (%3)")
-                                     .arg(pairs[i].id1)
-                                     .arg(pairs[i].id2)
-                                     .arg(pairs[i].matches.size()),
-                                 static_cast<int>(i));
+            const QSignalBlocker blocker1(frame1_spin_);
+            const QSignalBlocker blocker2(frame2_spin_);
+            frame1_spin_->setRange(0, std::max(0, frame_count - 1));
+            frame2_spin_->setRange(0, std::max(0, frame_count - 1));
+            if (!pairs.empty())
+            {
+                frame1_spin_->setValue(pairs.front().id1);
+                frame2_spin_->setValue(pairs.front().id2);
+            }
         }
-        if (!pairs.empty())
-            pair_combo_->setCurrentIndex(0);
-        pair_combo_->blockSignals(false);
-        pair_combo_->setEnabled(!pairs.empty());
+        frame1_spin_->setEnabled(!pairs.empty());
+        frame2_spin_->setEnabled(!pairs.empty());
         updatePair();
     }
 
@@ -337,8 +355,7 @@ namespace FASTSFM_UI
     void MatchView::updatePair()
     {
         const auto &pairs = currentPairs();
-        const int index = pair_combo_->currentIndex();
-        if (index < 0 || index >= static_cast<int>(pairs.size()))
+        if (pairs.empty())
         {
             canvas_->setHint(epipolar_.pairs.empty() && raw_matches_.pairs.empty()
                                  ? QStringLiteral("运行“特征匹配”阶段后，在这里查看匹配示意图")
@@ -346,7 +363,38 @@ namespace FASTSFM_UI
             info_label_->setText(QStringLiteral("暂无匹配"));
             return;
         }
-        const auto &pair = pairs[static_cast<size_t>(index)];
+        const int id_a = frame1_spin_->value();
+        const int id_b = frame2_spin_->value();
+        const FASTSFM_LYJ::MatchPairRecord *found = nullptr;
+        bool reversed = false;
+        for (const auto &candidate : pairs)
+        {
+            if (candidate.id1 == id_a && candidate.id2 == id_b)
+            {
+                found = &candidate;
+                break;
+            }
+            if (candidate.id1 == id_b && candidate.id2 == id_a)
+            {
+                found = &candidate;
+                reversed = true;
+                break;
+            }
+        }
+        if (found == nullptr)
+        {
+            canvas_->setHint(QStringLiteral("帧对 %1 ↔ %2 没有匹配记录").arg(id_a).arg(id_b));
+            info_label_->setText(QStringLiteral("该帧对无匹配"));
+            return;
+        }
+        FASTSFM_LYJ::MatchPairRecord pair = *found;
+        if (reversed)
+        {
+            // Show the user's order: left = id_a, right = id_b.
+            std::swap(pair.id1, pair.id2);
+            for (auto &match : pair.matches)
+                std::swap(match.first, match.second);
+        }
         const FASTSFM_LYJ::FeatureFrameRecord *frame1 = findFrame(pair.id1);
         const FASTSFM_LYJ::FeatureFrameRecord *frame2 = findFrame(pair.id2);
         const int width1 = frame1 != nullptr ? frame1->width : 0;
@@ -358,14 +406,15 @@ namespace FASTSFM_UI
         const QString source_label = current_source_ == 1 ? QStringLiteral("原始匹配")
                                                            : QStringLiteral("极线匹配");
         canvas_->setPair(frame1, frame2, image1, image2, pair, source_label, max_lines_->value());
-        info_label_->setText(QStringLiteral("第 %1 / %2 对")
-                                 .arg(index + 1)
-                                 .arg(pairs.size()));
+        info_label_->setText(QStringLiteral("%1 ↔ %2 · %3 对匹配")
+                                 .arg(id_a)
+                                 .arg(id_b)
+                                 .arg(pair.matches.size()));
     }
 
-    void MatchView::onPairIndexChanged(int index)
+    void MatchView::onFrameSpinChanged(int value)
     {
-        (void)index;
+        (void)value;
         updatePair();
     }
 

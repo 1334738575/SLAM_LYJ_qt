@@ -64,7 +64,7 @@ namespace FASTSFM_UI
 
     private slots:
         void onSourceChanged(int index);
-        void onPairIndexChanged(int index);
+        void onFrameSpinChanged(int value);
         void onMaxLinesChanged(int value);
 
     private:
@@ -79,7 +79,8 @@ namespace FASTSFM_UI
         FASTSFM_LYJ::EpipolarFileRecord epipolar_;
         FASTSFM_LYJ::MatchFileRecord raw_matches_;
         QComboBox *source_combo_ = nullptr;
-        QComboBox *pair_combo_ = nullptr;
+        QSpinBox *frame1_spin_ = nullptr;
+        QSpinBox *frame2_spin_ = nullptr;
         QSpinBox *max_lines_ = nullptr;
         QLabel *info_label_ = nullptr;
         MatchCanvas *canvas_ = nullptr;
